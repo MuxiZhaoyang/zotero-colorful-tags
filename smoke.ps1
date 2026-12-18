@@ -38,4 +38,5 @@ if (!$p.HasExited) { $null=$p.CloseMainWindow() }
 $result
 if (!$result -or !$result.StartsWith('{')) { throw 'No test results' }
 $r=$result | ConvertFrom-Json
-if ($r.rules -ne 12 -or !$r.rgb -or $r.groups -ne 2 -or $r.keys -ne 9 -or $r.key9 -ne 'Tag6' -or $r.dots -ne 12 -or !$r.unchanged -or !$r.cleaned -or $r.gradient -notlike 'linear-gradient*') { throw 'Test failed' }
+if ($r.rules -ne 12 -or !$r.rgb -or $r.groups -ne 2 -or $r.keys -ne 9 -or $r.key9 -ne 'Tag6' -or $r.dots -ne 12 -or !$r.unchanged -or !$r.cleaned -or !$r.nativeCircles -or !$r.migration -or $r.labels -ne 12) { throw 'Test failed' }
+

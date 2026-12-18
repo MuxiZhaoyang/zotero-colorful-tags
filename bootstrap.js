@@ -16,19 +16,17 @@ function color(value) {
 }
 
 function readRules(id) {
-  if (!cache.has(id)) cache.set(id,new Map(JSON.parse(Zotero.Prefs.get(pref(id),true) || '[]')));
+  if (!cache.has(id)) {
+    // Keep the original primary color and group when reading v1.0/1.1 profiles.
+    const saved=JSON.parse(Zotero.Prefs.get(pref(id),true) || '[]');
+    cache.set(id,new Map(saved.map(([name,{a,group}])=>[name,{a,group:group||''}])));
+  }
   return cache.get(id);
 }
 function marker(doc,r,name,size=10) {
   const el = doc.createElementNS(HTML,'span');
-  const bg = r.split === 'solid' ? r.a :
-    'linear-gradient('+(r.split==='lr'?'90':'180')+'deg,'+r.a+' 50%,'+r.b+' 50%)';
   el.style.cssText = 'display:inline-block;flex:none;box-sizing:border-box;width:'+size+'px;height:'+size+
-    'px;background:'+bg+';border-radius:'+({circle:'50%',square:'22%',diamond:'12%'})[r.shape]+
-    ';box-shadow:inset 0 0 0 1px #0002,0 0 0 0.5px #fff5;margin:0 3px;vertical-align:middle';
-  if (r.shape==='diamond') {
-    el.style.clipPath='polygon(50% 0,100% 50%,50% 100%,0 50%)';
-  }
+    'px;background:'+r.a+';border-radius:50%;box-shadow:inset 0 0 0 1px #0002;margin:0 3px;vertical-align:middle';
   el.setAttribute('title',r.group ? r.group+' · '+name : name);
   return el;
 }
@@ -36,27 +34,15 @@ function nativeList(id) {
   return Array.from(Zotero.Tags.getColors(id),([name,v])=>({name,color:v.color,position:v.position}))
     .sort((a,b)=>a.position-b.position).map(({name,color})=>({name,color}));
 }
-function plain(a) {return {a,b:'#E8AE57',split:'solid',shape:'circle',group:''};}
+function plain(a) {return {a,group:''};}
 
-function swatch(doc,r,name,previous) {
+function swatch(doc,r,name) {
   // Let Zotero size and overlap each 12/13 em slot, including its selected-row border.
   const el=doc.createElementNS(HTML,'span');
   el.className='tag-swatch colored';
   el.style.color=r.a;
   el.dataset.color=r.a.toLowerCase();
   el.setAttribute('title',r.group ? r.group+' · '+name : name);
-  if (r.shape!=='circle' || r.split!=='solid' || (previous && previous.shape!=='circle')) {
-    const inner=marker(doc,r,name);
-    el.style.background='none';
-    el.style.position='relative';
-    inner.style.cssText+=';position:absolute;inset:8.333%;margin:0;width:auto;height:auto';
-    if (previous) {
-      // Preserve both halves of a split marker in the exposed part of the stack.
-      if (r.split==='lr') inner.style.background='linear-gradient(90deg,'+r.a+' 64%,'+r.b+' 64%)';
-      el.style.maskImage='radial-gradient(circle at -8.333% 50%,transparent 47%,black 51%)';
-    }
-    el.append(inner);
-  }
   return el;
 }
 
@@ -94,7 +80,7 @@ function paint(win,clean=false) {
     box.setAttribute('title',dots.map(x=>x[0]).join(' · '));
     const limit=Math.max(1,Math.floor((cell.clientWidth*0.45*13/em-5)/7));
     const visible=dots.length>limit ? Math.max(1,limit-4) : dots.length;
-    dots.slice(0,visible).forEach(([name,r],i)=>box.append(swatch(doc,r,name,dots[i-1]?.[1])));
+    dots.slice(0,visible).forEach(([name,r])=>box.append(swatch(doc,r,name)));
     if (visible<dots.length) {
       const more=doc.createElementNS(HTML,'span');
       more.textContent='+'+(dots.length-visible);
@@ -110,18 +96,25 @@ function paint(win,clean=false) {
   for (const el of doc.querySelectorAll('.tag-selector-item > span')) {
     const r=rules && rules.get(el.textContent);
     el.classList.toggle('zct-label',!!r);
-    if (r) el.style.setProperty('--zct',r.a);
-    else el.style.removeProperty('--zct');
+    if (r) el.parentElement.style.setProperty('--zct',r.a);
+    else el.parentElement.style.removeProperty('--zct');
   }
 }
 function attach(win) {
   if (windows.has(win)) return;
-  const doc=win.document, menu=doc.getElementById('menu_ToolsPopup');
-  if (!menu) return;
+  const doc=win.document;
+  // The macOS global menu can be rebuilt while the library window is open.
   const button=doc.createXULElement('menuitem');
   button.setAttribute('label','多彩标签…');
   button.addEventListener('command',()=>edit(win).catch(e=>{Zotero.logError(e);win.alert(String(e));}));
-  menu.append(button);
+  button.id='zct-tools';
+  function mountMenu(){
+    const popup=doc.getElementById('menu_ToolsPopup');
+    if (popup && !button.isConnected) popup.append(button);
+  }
+  mountMenu();
+  function onPopup(e){if(e.target.id==='menu_ToolsPopup') mountMenu();}
+  doc.addEventListener('popupshowing',onPopup,true);
   function assignColor(event) {
     if (event.target.id!=='assign-color-tag') return;
     const name=win.ZoteroPane.tagSelector?.contextTag?.name;
@@ -132,7 +125,27 @@ function attach(win) {
   }
   doc.addEventListener('command',assignColor,true);
   const style=doc.createElementNS(HTML,'style');
-  style.textContent='.zct-hidden{display:none!important}.zct-label{color:var(--zct)!important;border-bottom:2px solid var(--zct)}';
+  style.textContent=`
+    .zct-hidden{display:none!important}
+    .tag-selector-item:not(.selected) > .zct-label{
+      color:var(--zct)!important;
+      border-bottom:2px solid var(--zct);
+    }
+    .tag-selector-item.selected:has(> .zct-label){
+      background-color:color-mix(in srgb,var(--zct) 18%,Canvas)!important;
+      background-image:linear-gradient(var(--zct),var(--zct));
+      background-size:100% 2px;
+      background-position:bottom;
+      background-repeat:no-repeat;
+      color:CanvasText!important;
+      opacity:1;
+    }
+    .tag-selector-item.selected > .zct-label{color:CanvasText!important}
+    .tag-selector-item.colored.selected:has(> .zct-label)::before{
+      background-color:var(--zct)!important;
+      border-color:CanvasText!important;
+    }
+  `;
   doc.documentElement.append(style);
   let frame=0;
   function schedule() {
@@ -147,6 +160,7 @@ function attach(win) {
   const observer=new win.MutationObserver(schedule);
   observer.observe(doc.documentElement,{subtree:true,childList:true,characterData:true});
   windows.set(win,{schedule,close(){
+    doc.removeEventListener('popupshowing',onPopup,true);
     doc.removeEventListener('command',assignColor,true);
     observer.disconnect(); resize.disconnect();
     if (frame) win.clearTimeout(frame);
@@ -213,7 +227,9 @@ async function edit(win,targetName) {
   #zct-editor *{box-sizing:border-box;min-width:0}
   #zct-editor :is(button,input,select){font:inherit;color:inherit;background:transparent;border:1px solid #8886;border-radius:7px;padding:6px 9px}
   #zct-editor option{background:Canvas;color:CanvasText}
-  #zct-editor button{cursor:pointer}
+  #zct-editor button{appearance:none;cursor:pointer;margin:0;max-height:none}
+  #zct-editor .palette{flex-wrap:wrap}
+  #zct-editor .palette button{flex:none}
   #zct-editor button:hover,#zct-editor .active{background:#3985dc22}
   #zct-editor button.primary{background:#2466be;color:white;border-color:transparent;padding-inline:18px}
   #zct-editor .rowz{display:flex;gap:8px;align-items:center;margin:8px 0}
@@ -245,46 +261,32 @@ async function edit(win,targetName) {
   add(mid,'div','分组');
   const group=input(mid,'输入组名或选择已有分组'); group.className='wide';
   const groups=add(mid,'datalist'); groups.id='zct-groups'; group.setAttribute('list',groups.id);
-  const mode=add(mid,'div',null,'rowz');
-  const shape=select(mode,[['circle','圆形'],['square','圆角方形'],['diamond','菱形']]);
-  const split=select(mode,[['solid','单色'],['lr','左右二分'],['tb','上下二分']]);
-  shape.className=split.className='grow';
+  
   add(mid,'div','颜色 · HEX 或 RGB');
-  function field(label) {
-    const row=add(mid,'div',null,'rowz');
-    const picker=input(row,label,'color'), value=input(row,'#377AD7 或 55,122,215');
-    value.className='grow';
-    picker.oninput=()=>{value.value=picker.value.toUpperCase(); change();};
-    value.oninput=change;
-    return {row,picker,value};
-  }
-  const a=field('主色'), b=field('副色');
-  const palette=add(mid,'div',null,'rowz');
+  const row=add(mid,'div',null,'rowz');
+  const picker=input(row,'标签颜色','color'), value=input(row,'#377AD7 或 55,122,215');
+  value.className='grow';
+  picker.oninput=()=>{value.value=picker.value.toUpperCase(); change();};
+  value.oninput=change;
+  const palette=add(mid,'div',null,'rowz palette');
   for (const c of ['#DA5252','#E48B38','#D4AF38','#299875','#318BAD','#4366CB','#8956C1','#CE5892']) {
-    const dot=button(palette,'',ev=>{
-      const f=ev.shiftKey && split.value!=='solid'?b:a;
-      f.value.value=c; change();
-    });
+    const dot=button(palette,'',()=>{value.value=c; change();});
+    dot.setAttribute('aria-label',c);
     dot.title=c;
     dot.style.cssText='background:'+c+';border-radius:50%;width:22px;height:22px;padding:0';
   }
-  add(mid,'div','点击色块设置主色，Shift + 点击设置副色。','muted');
-  button(mid,'应用当前样式',change,'wide');
-  const reset=button(mid,'移除自定义样式与分组',()=>{rules.delete(selected);load();},'wide');
+  button(mid,'应用当前颜色',change,'wide');
+  const reset=button(mid,'移除自定义颜色与分组',()=>{rules.delete(selected);load();},'wide');
   add(right,'strong','原生快捷键 · 1–9');
   add(right,'div','顺序对应数字键，移除后自动前移。','muted');
   const slots=add(right,'div');
   const append=button(right,'加入当前标签',()=>{
     if (keys.length<9 && !keys.includes(selected)) { keys.push(selected); renderKeys(); }
   },'wide');
-  button(right,'导入原生配色到样式',()=>{
+  button(right,'导入原生配色',()=>{
     for (const t of original) if (!rules.has(t.name)) rules.set(t.name,plain(t.color));
     load();
   },'wide');
-  const syncLabel=add(right,'label',null,'rowz muted');
-  const sync=input(syncLabel,'更新快捷标签主色','checkbox');
-  sync.disabled=!lib.editable;
-  add(syncLabel,'span','本次将快捷标签主色写入原生同步设置（含 iOS）');
   const footer=add(dialog,'div',null,'rowz');
   const message=add(footer,'div','','grow muted');
   button(footer,'取消',()=>{if(!busy) dialog.close();});
@@ -337,37 +339,34 @@ async function edit(win,targetName) {
     add(preview,'strong',selected);
     preview.title=selected;
     reset.disabled=!rules.has(selected);
-    b.row.style.display=draft.split==='solid'?'none':'flex';
-    message.textContent='样式仅保存在本机。修改快捷键会更新库的同步设置。';
+    message.textContent='配色仅保存在本机。修改快捷键会更新库的同步设置。';
     save.disabled=false;
     renderKeys(); renderList();
   }
   function load(){
     draft=rules.get(selected)||fallback(selected);
-    group.value=draft.group; shape.value=draft.shape; split.value=draft.split;
-    a.picker.value=a.value.value=draft.a;
-    b.picker.value=b.value.value=draft.b;
+    group.value=draft.group;
+    picker.value=value.value=draft.a;
     refresh();
   }
   function change(){
-    const first=color(a.value.value), second=color(b.value.value);
-    if (!first || (!second && split.value!=='solid')) {
+    const a=color(value.value);
+    if (!a) {
       save.disabled=true; message.textContent='请输入有效 HEX 或三项 0–255 的 RGB 数值。';return;
     }
-    draft={a:first,b:second||draft.b,group:group.value.trim(),shape:shape.value,split:split.value};
-    a.picker.value=draft.a; b.picker.value=draft.b;
+    draft={a,group:group.value.trim()};
+    picker.value=a;
     rules.set(selected,draft); refresh();
   }
   async function commit(){
     if (busy || save.disabled) return;
-    const reordered=JSON.stringify(keys)!==JSON.stringify(original.map(t=>t.name));
+    const changed=JSON.stringify(keys)!==JSON.stringify(original.map(t=>t.name));
     const entries=keys.map(name=>({name,color:(rules.get(name)||fallback(name)).a.toLowerCase()}));
-    const changed=reordered || (sync.checked && entries.some((t,i)=>t.color!==original[i].color.toLowerCase()));
     if (base!==readRules(id) || (changed && JSON.stringify(original)!==JSON.stringify(nativeList(id)))) {
       return win.alert('配置已在其他窗口更新，请重新打开多彩标签。');
     }
     if (changed && !lib.editable) return win.alert('当前库不可写，无法更新快捷键。');
-    const warning=reordered ? '将替换原生快捷键和主色，未选中的标签将失去原生颜色。' : '将更新原生主色，快捷键顺序保持不变。';
+    const warning='将替换原生快捷键和颜色，未选中的标签将失去原生颜色。';
     if (changed && !win.confirm(warning+'启用数据同步后会影响其他设备。继续吗？\n'+entries.map((t,i)=>(i+1)+'  '+t.name+'  '+t.color).join('\n'))) return;
     busy=true; grid.inert=true;
     try {
@@ -383,10 +382,16 @@ async function edit(win,targetName) {
     finally {busy=false;grid.inert=false;}
   }
   search.oninput=filter.onchange=()=>{list.scrollTop=0;renderList();};
-  group.oninput=shape.onchange=split.onchange=change;
+  group.oninput=change;
   dialog.addEventListener('cancel',ev=>{if(busy)ev.preventDefault();});
   dialog.addEventListener('close',()=>dialog.remove());
-  dialog.addEventListener('keydown',ev=>ev.stopPropagation());
+  dialog.addEventListener('keydown',ev=>{
+    ev.stopPropagation();
+    if ((Zotero.isMac ? ev.metaKey : ev.ctrlKey) && !ev.altKey && !ev.shiftKey && ev.code==='KeyS') {
+      ev.preventDefault();
+      if (!ev.repeat) commit();
+    }
+  });
   if (targetName) search.value=selected;
   load(); dialog.showModal(); search.focus(); search.select();
 }

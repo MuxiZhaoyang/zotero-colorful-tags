@@ -1,0 +1,14 @@
+{
+  "manifest_version": 2,
+  "name": "多彩标签 (Zotero Colorful Tags)",
+  "version": "1.0.0",
+  "description": "自定义标签颜色、分组、双色标记与原生数字快捷键。",
+  "applications": {
+    "zotero": {
+      "id": "colorful-tags@zct.local",
+      "strict_min_version": "10.0",
+      "strict_max_version": "10.*",
+      "update_url": "https://colorful-tags.invalid/updates.json"
+    }
+  }
+}

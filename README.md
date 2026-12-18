@@ -1,26 +1,38 @@
-# 多彩标签（Zotero Colorful Tags）1.2.1
+# Zotero Colorful Tags · 多彩标签
 
-面向 Zotero 10 桌面端，Windows 和 macOS 使用同一个 XPI。已在 Windows 的 Zotero 10.0.11 独立库中验证。macOS 未经实机验证。
+**Zotero 10 · Windows / macOS · English / 简体中文**
 
-## 安装与升级
+[English](#english) · [简体中文](#简体中文)
 
-在「工具 → 插件」中点齿轮，选择「从文件安装插件」，打开 Zotero-Colorful-Tags-1.2.1.xpi。可直接覆盖早期版本。升级后所有标签使用原生单色圆点堆叠。旧配色保留主色和分组，下次保存该库配置时会移除旧形状、二分方向和副色字段。当前版本采用手动更新，清单中的 .invalid 地址用于满足 Zotero 的必填字段要求。
+## English
 
-## 使用
+Color as many tags as you need. Choose a color with the picker, HEX or RGB, reuse it across tags, and organize tags into groups. The item list keeps Zotero’s stacked dots. The nine number keys still work as usual.
 
-1. 选中一个库，右键左下角标签，选择「分配颜色」。Mac 也可用 Control + 单击。点击左下角标签筛选时，文字跟随系统主题，淡色背景和底边保留标签颜色。清空搜索框可查看全部标签，或从「工具 → 多彩标签」进入。
-2. 选择色板、系统取色器或输入 HEX / RGB。支持 #36C、#3366CC、51,102,204 和 rgb(51,102,204)。多个标签可共用相同颜色。要直接使用默认蓝色，点「应用当前颜色」。
-3. 输入相同组名即可归组，左侧下拉框可筛选。清空组名即可退出该组。每个标签可属于一个组，分组仅在管理窗口内生效。
-4. 可连续配置多个标签后统一保存。Mac 使用 ⌘S，Windows 使用 Ctrl+S。取消或 Esc 放弃本次修改。标题列过窄时以 +N 表示其余标记，悬停可查看名称。
-5. 右侧自动读取原生数字键顺序。「导入原生配色」可保留颜色副本，已有自定义颜色优先。用 × 移除、↑ 上移，选中标签后点「加入当前标签」。槽位连续，最多九个。
+### Install and use
 
-## 数据与快捷键
+1. Download the **.xpi** file from the latest GitHub Release. Drag it into **Tools → Plugins** in Zotero. Install newer versions the same way.
+2. Right-click a tag in the lower-left pane and choose **Assign Color**, or open **Tools → Colorful Tags**.
+3. Pick a color, optionally enter a group, then click **Save** (Ctrl+S / ⌘S).
 
-自定义配色没有九个标签的限制，按库 ID 和标签名保存在本机 Zotero 偏好设置 extensions.zct.rules.<库ID> 中，不自动跨设备同步。标签改名后需重新配置。插件不修改条目的标签结构，不新增分组标签。停用后恢复原生显示。
+Colors and groups are local to each library on this device. Groups are filters in the editor. Changing colors does not modify item tags. Changing the shortcut list or order requires confirmation and replaces the library’s native color settings, which Zotero can sync.
 
-仅在更改快捷键名单或顺序并确认后，插件才会替换该库原生彩色标签设置。移出名单的标签会失去原生颜色。此变更可随 Zotero 数据同步，停用插件不会撤销。数字键添加、移除标签仍由 Zotero 处理。
+The interface follows Zotero’s language and defaults to English. Tested on Windows with Zotero 10.0.11. macOS has not been tested on hardware.
 
-## 开发
+## 简体中文
 
-在 Windows 项目目录运行 pwsh -File build.ps1 打包。macOS 可执行 zip -X Zotero-Colorful-Tags-1.2.1.xpi manifest.json bootstrap.js。仅这两个文件进入 XPI。smoke.ps1 和 smoke.js 为独立配置测试工具，依赖 Windows、PowerShell 7、系统 tar 和默认路径安装的 Zotero 10。测试会在项目目录创建临时配置，测试版本不可分发。
+为任意数量的标签配色。可用取色器、HEX 或 RGB 指定颜色，多个标签可以同色，也可以按组管理。文献列表沿用 Zotero 原生圆点堆叠，数字键 1–9 继续可用。
 
+### 安装与使用
+
+1. 从 GitHub 最新正式版的 **Assets** 下载 **.xpi** 文件，拖入 Zotero 的 **工具 → 插件** 窗口。更新时可直接覆盖安装。
+2. 右键左下角的标签，选择 **分配颜色**，或打开 **工具 → 多彩标签**。
+3. 选择颜色，按需填写分组，点击 **保存**（Ctrl+S / ⌘S）。
+
+配色和分组按文献库保存在本机。分组用于在插件窗口内筛选标签。单独改色不会修改文献标签。调整快捷键名单或顺序并确认后，会替换该库的原生颜色设置，Zotero 可将此变更同步到其他设备。
+
+界面跟随 Zotero 的语言，中文以外默认显示英文。已在 Windows 的 Zotero 10.0.11 上测试，macOS 尚未实机验证。
+
+## Build · 构建
+
+- Windows (PowerShell 7) — `./build.ps1`
+- macOS — `zip -r -X Zotero-Colorful-Tags.xpi manifest.json bootstrap.js _locales`

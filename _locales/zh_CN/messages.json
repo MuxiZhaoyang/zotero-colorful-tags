@@ -1,0 +1,8 @@
+{
+  "extensionName": {
+    "message": "多彩标签 (Zotero Colorful Tags)"
+  },
+  "extensionDescription": {
+    "message": "扩展标签配色，支持 HEX、RGB、分组和原生数字快捷键。"
+  }
+}

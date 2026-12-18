@@ -1,3 +1,44 @@
+// Follow Zotero's interface language. Other locales use English.
+function stringsFor(locale) {
+  const zh=/^zh(?:[-_]|$)/i.test(locale);
+  const messages={
+    menu: ["多彩标签…","Colorful Tags…"],
+    chooseLibrary: ["请先选中一个文献库。","Select a single library first."],
+    empty: ["当前库没有标签。请先在 Zotero 中添加标签。","Add a tag to this library in Zotero first."],
+    title: ["多彩标签","Colorful Tags"],
+    search: ["搜索标签","Search tags"],
+    group: ["分组","Group"],
+    groupHint: ["输入组名或选择已有分组","Enter or select a group"],
+    colorLabel: ["颜色 · HEX 或 RGB","Color · HEX or RGB"],
+    color: ["标签颜色","Tag color"],
+    example: ["#377AD7 或 55,122,215","#377AD7 or 55,122,215"],
+    apply: ["应用当前颜色","Apply color"],
+    reset: ["移除自定义颜色与分组","Remove color and group"],
+    keys: ["原生快捷键 · 1–9","Zotero shortcuts · 1–9"],
+    order: ["顺序对应数字键，移除后自动前移。","Removing a tag shifts later tags up."],
+    append: ["加入当前标签","Add selected tag"],
+    importColors: ["导入原生配色","Import Zotero colors"],
+    cancel: ["取消","Cancel"],
+    save: ["保存","Save"],
+    remove: ["移除快捷键","Remove shortcut"],
+    up: ["上移","Move up"],
+    all: ["全部标签","All tags"],
+    custom: ["已配置","Customized"],
+    none: ["未分组","Ungrouped"],
+    local: ["配色仅保存在本机。修改快捷键会更新库的同步设置。","Colors stay on this device. Shortcut changes sync with the library."],
+    invalid: ["请输入有效 HEX 或三项 0–255 的 RGB 数值。","Enter a HEX color or three RGB values from 0 to 255."],
+    stale: ["配置已在其他窗口更新，请重新打开多彩标签。","Settings changed elsewhere. Reopen Colorful Tags."],
+    readonly: ["当前库不可写，无法更新快捷键。","This library is read-only. Shortcuts cannot be changed."],
+    warning: ["将替换原生快捷键和颜色，未选中的标签将失去原生颜色。","This replaces Zotero shortcuts and colors. Tags outside the list will lose their native colors."],
+    confirm: ["启用数据同步后会影响其他设备。继续吗？"," If data sync is enabled, this affects other devices. Continue?"]
+  };
+  const ui=Object.fromEntries(Object.entries(messages).map(([k,v])=>[k,v[zh?0:1]]));
+  ui.count=(n,m)=>zh ? n+' 个标签 · 已配置 '+m+' 个' :
+    n+(n===1?' tag':' tags')+' · '+m+' customized';
+  return ui;
+}
+const ui=stringsFor(Zotero.locale || Services.locale.appLocaleAsBCP47);
+
 const windows = new Map();
 const cache = new Map();
 const pref = id => 'extensions.zct.rules.' + id;
@@ -105,7 +146,7 @@ function attach(win) {
   const doc=win.document;
   // The macOS global menu can be rebuilt while the library window is open.
   const button=doc.createXULElement('menuitem');
-  button.setAttribute('label','多彩标签…');
+  button.setAttribute('label',ui.menu);
   button.addEventListener('command',()=>edit(win).catch(e=>{Zotero.logError(e);win.alert(String(e));}));
   button.id='zct-tools';
   function mountMenu(){
@@ -187,7 +228,7 @@ async function edit(win,targetName) {
   if (doc.getElementById('zct-editor')) return;
   const ids=win.ZoteroPane.getSelectedLibraryIDs();
   const id=ids.length===1 && ids[0];
-  if (!id) return win.alert('请先选中一个文献库。');
+  if (!id) return win.alert(ui.chooseLibrary);
   const lib=Zotero.Libraries.get(id);
   const tags=await Zotero.Tags.getAll(id);
   if (!windows.has(win) || doc.getElementById('zct-editor')) return;
@@ -195,7 +236,7 @@ async function edit(win,targetName) {
   let keys=original.map(t=>t.name);
   const base=readRules(id), rules=new Map(base);
   const names=Array.from(new Set([...tags.map(t=>t.tag),...keys,...rules.keys()])).sort((a,b)=>a.localeCompare(b));
-  if (!names.length) return win.alert('当前库没有标签。请先在 Zotero 中添加标签。');
+  if (!names.length) return win.alert(ui.empty);
   let selected=names.includes(targetName)?targetName:names[0], draft, busy=false;
   function add(parent,type,text,cls) {
     const node=doc.createElementNS(HTML,type);
@@ -249,22 +290,22 @@ async function edit(win,targetName) {
   #zct-editor button:disabled{opacity:.4;cursor:default}
   `);
   const header=add(dialog,'div',null,'rowz');
-  add(header,'strong','多彩标签','grow').style.fontSize='20px';
+  add(header,'strong',ui.title,'grow').style.fontSize='20px';
   add(header,'span',lib.name,'clip');
   const grid=add(dialog,'div',null,'grid');
   const left=add(grid,'div',null,'panel'), mid=add(grid,'div',null,'panel'), right=add(grid,'div',null,'panel');
-  const search=input(left,'搜索标签','search'); search.className='wide';
+  const search=input(left,ui.search,'search'); search.className='wide';
   const filter=select(left,[]); filter.className='wide';
   const list=add(left,'div',null,'list');
   const count=add(left,'div','','muted');
   const preview=add(mid,'div',null,'preview clip');
-  add(mid,'div','分组');
-  const group=input(mid,'输入组名或选择已有分组'); group.className='wide';
+  add(mid,'div',ui.group);
+  const group=input(mid,ui.groupHint); group.className='wide';
   const groups=add(mid,'datalist'); groups.id='zct-groups'; group.setAttribute('list',groups.id);
   
-  add(mid,'div','颜色 · HEX 或 RGB');
+  add(mid,'div',ui.colorLabel);
   const row=add(mid,'div',null,'rowz');
-  const picker=input(row,'标签颜色','color'), value=input(row,'#377AD7 或 55,122,215');
+  const picker=input(row,ui.color,'color'), value=input(row,ui.example);
   value.className='grow';
   picker.oninput=()=>{value.value=picker.value.toUpperCase(); change();};
   value.oninput=change;
@@ -275,22 +316,22 @@ async function edit(win,targetName) {
     dot.title=c;
     dot.style.cssText='background:'+c+';border-radius:50%;width:22px;height:22px;padding:0';
   }
-  button(mid,'应用当前颜色',change,'wide');
-  const reset=button(mid,'移除自定义颜色与分组',()=>{rules.delete(selected);load();},'wide');
-  add(right,'strong','原生快捷键 · 1–9');
-  add(right,'div','顺序对应数字键，移除后自动前移。','muted');
+  button(mid,ui.apply,change,'wide');
+  const reset=button(mid,ui.reset,()=>{rules.delete(selected);load();},'wide');
+  add(right,'strong',ui.keys);
+  add(right,'div',ui.order,'muted');
   const slots=add(right,'div');
-  const append=button(right,'加入当前标签',()=>{
+  const append=button(right,ui.append,()=>{
     if (keys.length<9 && !keys.includes(selected)) { keys.push(selected); renderKeys(); }
   },'wide');
-  button(right,'导入原生配色',()=>{
+  button(right,ui.importColors,()=>{
     for (const t of original) if (!rules.has(t.name)) rules.set(t.name,plain(t.color));
     load();
   },'wide');
   const footer=add(dialog,'div',null,'rowz');
   const message=add(footer,'div','','grow muted');
-  button(footer,'取消',()=>{if(!busy) dialog.close();});
-  const save=button(footer,'保存',commit,'primary');
+  button(footer,ui.cancel,()=>{if(!busy) dialog.close();});
+  const save=button(footer,ui.save,commit,'primary');
   const fallback=name=>plain(original.find(t=>t.name===name)?.color || '#4366CB');
   function renderKeys() {
     slots.replaceChildren();
@@ -300,8 +341,9 @@ async function edit(win,targetName) {
       if (!name) {add(row,'span','—','muted');continue;}
       row.append(marker(doc,rules.get(name)||fallback(name),name));
       add(row,'span',name,'grow clip').title=name;
-      button(row,'↑',()=>{[keys[i-1],keys[i]]=[keys[i],keys[i-1]];renderKeys();}).disabled=!i;
-      button(row,'×',()=>{keys.splice(i,1);renderKeys();}).title='移除快捷键';
+      const up=button(row,'↑',()=>{[keys[i-1],keys[i]]=[keys[i],keys[i-1]];renderKeys();});
+      up.disabled=!i; up.title=ui.up;
+      button(row,'×',()=>{keys.splice(i,1);renderKeys();}).title=ui.remove;
     }
     append.disabled=keys.length>=9 || keys.includes(selected);
   }
@@ -324,12 +366,12 @@ async function edit(win,targetName) {
     do { more(); } while(end<matches.length && list.scrollHeight<pos+400);
     list.onscroll=()=>{if(end<matches.length && list.scrollHeight-list.scrollTop<500) more();};
     list.scrollTop=pos;
-    count.textContent=matches.length+' 个标签 · 已配置 '+rules.size+' 个';
+    count.textContent=ui.count(matches.length,rules.size);
   }
   function refresh(){
     const current=filter.value;
     filter.replaceChildren(); groups.replaceChildren();
-    for (const [k,v] of [['','全部标签'],['custom','已配置'],['none','未分组']]) add(filter,'option',v).value=k;
+    for (const [k,v] of [['',ui.all],['custom',ui.custom],['none',ui.none]]) add(filter,'option',v).value=k;
     for(const g of new Set([...rules.values()].map(r=>r.group).filter(Boolean))) {
       add(filter,'option',g).value=':'+g; add(groups,'option',g).value=g;
     }
@@ -339,7 +381,7 @@ async function edit(win,targetName) {
     add(preview,'strong',selected);
     preview.title=selected;
     reset.disabled=!rules.has(selected);
-    message.textContent='配色仅保存在本机。修改快捷键会更新库的同步设置。';
+    message.textContent=ui.local;
     save.disabled=false;
     renderKeys(); renderList();
   }
@@ -352,7 +394,7 @@ async function edit(win,targetName) {
   function change(){
     const a=color(value.value);
     if (!a) {
-      save.disabled=true; message.textContent='请输入有效 HEX 或三项 0–255 的 RGB 数值。';return;
+      save.disabled=true; message.textContent=ui.invalid;return;
     }
     draft={a,group:group.value.trim()};
     picker.value=a;
@@ -363,11 +405,11 @@ async function edit(win,targetName) {
     const changed=JSON.stringify(keys)!==JSON.stringify(original.map(t=>t.name));
     const entries=keys.map(name=>({name,color:(rules.get(name)||fallback(name)).a.toLowerCase()}));
     if (base!==readRules(id) || (changed && JSON.stringify(original)!==JSON.stringify(nativeList(id)))) {
-      return win.alert('配置已在其他窗口更新，请重新打开多彩标签。');
+      return win.alert(ui.stale);
     }
-    if (changed && !lib.editable) return win.alert('当前库不可写，无法更新快捷键。');
-    const warning='将替换原生快捷键和颜色，未选中的标签将失去原生颜色。';
-    if (changed && !win.confirm(warning+'启用数据同步后会影响其他设备。继续吗？\n'+entries.map((t,i)=>(i+1)+'  '+t.name+'  '+t.color).join('\n'))) return;
+    if (changed && !lib.editable) return win.alert(ui.readonly);
+    const warning=ui.warning;
+    if (changed && !win.confirm(warning+ui.confirm+'\n'+entries.map((t,i)=>(i+1)+'  '+t.name+'  '+t.color).join('\n'))) return;
     busy=true; grid.inert=true;
     try {
       if (changed) {

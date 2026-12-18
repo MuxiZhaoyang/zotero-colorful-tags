@@ -1,8 +1,8 @@
 {
   "manifest_version": 2,
-  "name": "多彩标签 (Zotero Colorful Tags)",
-  "version": "1.2.1",
-  "description": "扩展标签配色，支持 HEX、RGB、分组和原生数字快捷键。",
+  "name": "__MSG_extensionName__",
+  "version": "1.2.2",
+  "description": "__MSG_extensionDescription__",
   "applications": {
     "zotero": {
       "id": "colorful-tags@zct.local",
@@ -10,5 +10,6 @@
       "strict_max_version": "10.*",
       "update_url": "https://colorful-tags.invalid/updates.json"
     }
-  }
+  },
+  "default_locale": "en"
 }

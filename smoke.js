@@ -30,6 +30,9 @@ startup=async function(){
  Zotero.Prefs.set(pref(item.libraryID),JSON.stringify([['Tag8',{a:'#8944CC',b:'#112233',group:'Legacy',shape:'diamond',split:'lr'}]]),true);
  cache.clear();
  await openTag('Tag8');
+ const locale=Zotero.locale;
+ const zh=locale.startsWith('zh');
+ if(q('.primary').textContent!==(zh?'保存':'Save') || doc.getElementById('zct-tools').label!==(zh?'多彩标签…':'Colorful Tags…')) throw Error('Localization failure '+locale);
  if(q('.preview span').style.borderRadius!=='50%' || q('input[type=color]').value!=='#8944cc'
     || q('input[type=text]').value!=='Legacy' || q('input[type=checkbox]') || q('.panel:nth-child(2) select')) throw Error('Migration/UI failure');
  q('input[type=search]').value='';
@@ -78,7 +81,7 @@ startup=async function(){
  cache.clear();
  const entries=[...readRules(item.libraryID)];
  const result={
-   menu:windows.size, rules:entries.length,checks,
+   locale,menu:windows.size, rules:entries.length,checks,
    stride,expected,context:true,migration:true,nativeCircles:true,
    rgb:entries.every(([name,r])=>r.a===(name==='Tag0'?'#123456':'#1E64E1')&&Object.keys(r).length===2),
    groups:new Set(entries.map(([,r])=>r.group)).size,

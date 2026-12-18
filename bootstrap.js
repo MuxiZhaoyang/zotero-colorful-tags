@@ -38,6 +38,28 @@ function nativeList(id) {
 }
 function plain(a) {return {a,b:'#E8AE57',split:'solid',shape:'circle',group:''};}
 
+function swatch(doc,r,name,previous) {
+  // Let Zotero size and overlap each 12/13 em slot, including its selected-row border.
+  const el=doc.createElementNS(HTML,'span');
+  el.className='tag-swatch colored';
+  el.style.color=r.a;
+  el.dataset.color=r.a.toLowerCase();
+  el.setAttribute('title',r.group ? r.group+' · '+name : name);
+  if (r.shape!=='circle' || r.split!=='solid' || (previous && previous.shape!=='circle')) {
+    const inner=marker(doc,r,name);
+    el.style.background='none';
+    el.style.position='relative';
+    inner.style.cssText+=';position:absolute;inset:8.333%;margin:0;width:auto;height:auto';
+    if (previous) {
+      // Preserve both halves of a split marker in the exposed part of the stack.
+      if (r.split==='lr') inner.style.background='linear-gradient(90deg,'+r.a+' 64%,'+r.b+' 64%)';
+      el.style.maskImage='radial-gradient(circle at -8.333% 50%,transparent 47%,black 51%)';
+    }
+    el.append(inner);
+  }
+  return el;
+}
+
 function paint(win,clean=false) {
   const doc=win.document, pane=win.ZoteroPane;
   for (const row of doc.querySelectorAll('#zotero-items-tree .row[id*="-row-"]')) {
@@ -58,24 +80,25 @@ function paint(win,clean=false) {
         for (const {tag} of tags) if (!seen.has(tag) && rules.has(tag)) dots.push([tag,rules.get(tag)]);
       }
     }
-    const original=cell.querySelector('.colored-tag-swatches');
+    const original=cell.querySelector('.colored-tag-swatches:not(.zct-dots)');
     if (original) original.classList.toggle('zct-hidden',!!dots.length);
     if (!dots.length) { old?.remove(); continue; }
-    const key=cell.clientWidth+JSON.stringify(dots);
+    const em=parseFloat(win.getComputedStyle(cell).fontSize)||13;
+    const key=cell.clientWidth+':'+em+JSON.stringify(dots);
     if (old?.dataset.key===key) continue;
     old?.remove();
     const box=doc.createElementNS(HTML,'span');
-    box.className='zct-dots';
+    box.className='colored-tag-swatches zct-dots';
     box.dataset.key=key;
-    box.style.cssText='display:inline-flex;align-items:center;flex:0 1 auto;max-width:45%;overflow:hidden';
+    box.style.cssText='align-items:center;flex:none';
     box.setAttribute('title',dots.map(x=>x[0]).join(' · '));
-    const limit=Math.max(1,Math.floor(cell.clientWidth*0.45/16));
-    const visible=dots.length>limit ? Math.max(1,limit-2) : dots.length;
-    for (const [name,r] of dots.slice(0,visible)) box.append(marker(doc,r,name));
+    const limit=Math.max(1,Math.floor((cell.clientWidth*0.45*13/em-5)/7));
+    const visible=dots.length>limit ? Math.max(1,limit-4) : dots.length;
+    dots.slice(0,visible).forEach(([name,r],i)=>box.append(swatch(doc,r,name,dots[i-1]?.[1])));
     if (visible<dots.length) {
       const more=doc.createElementNS(HTML,'span');
       more.textContent='+'+(dots.length-visible);
-      more.style.fontSize='0.85em';
+      more.style.cssText='font-size:.85em;margin-inline-start:3px';
       box.append(more);
     }
     if (Zotero.Prefs.get('ui.tagsAfterTitle')) label.after(box);
@@ -99,6 +122,15 @@ function attach(win) {
   button.setAttribute('label','多彩标签…');
   button.addEventListener('command',()=>edit(win).catch(e=>{Zotero.logError(e);win.alert(String(e));}));
   menu.append(button);
+  function assignColor(event) {
+    if (event.target.id!=='assign-color-tag') return;
+    const name=win.ZoteroPane.tagSelector?.contextTag?.name;
+    if (!name) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    edit(win,name).catch(e=>{Zotero.logError(e);win.alert(String(e));});
+  }
+  doc.addEventListener('command',assignColor,true);
   const style=doc.createElementNS(HTML,'style');
   style.textContent='.zct-hidden{display:none!important}.zct-label{color:var(--zct)!important;border-bottom:2px solid var(--zct)}';
   doc.documentElement.append(style);
@@ -115,6 +147,7 @@ function attach(win) {
   const observer=new win.MutationObserver(schedule);
   observer.observe(doc.documentElement,{subtree:true,childList:true,characterData:true});
   windows.set(win,{schedule,close(){
+    doc.removeEventListener('command',assignColor,true);
     observer.disconnect(); resize.disconnect();
     if (frame) win.clearTimeout(frame);
     doc.querySelector('#zct-editor')?.remove();
@@ -135,7 +168,7 @@ function shutdown() {
 function install(){}
 function uninstall(){}
 
-async function edit(win) {
+async function edit(win,targetName) {
   const doc=win.document;
   if (doc.getElementById('zct-editor')) return;
   const ids=win.ZoteroPane.getSelectedLibraryIDs();
@@ -149,7 +182,7 @@ async function edit(win) {
   const base=readRules(id), rules=new Map(base);
   const names=Array.from(new Set([...tags.map(t=>t.tag),...keys,...rules.keys()])).sort((a,b)=>a.localeCompare(b));
   if (!names.length) return win.alert('当前库没有标签。请先在 Zotero 中添加标签。');
-  let selected=names[0], draft, busy=false;
+  let selected=names.includes(targetName)?targetName:names[0], draft, busy=false;
   function add(parent,type,text,cls) {
     const node=doc.createElementNS(HTML,type);
     if (text!=null) node.textContent=text;
@@ -248,6 +281,10 @@ async function edit(win) {
     for (const t of original) if (!rules.has(t.name)) rules.set(t.name,plain(t.color));
     load();
   },'wide');
+  const syncLabel=add(right,'label',null,'rowz muted');
+  const sync=input(syncLabel,'更新快捷标签主色','checkbox');
+  sync.disabled=!lib.editable;
+  add(syncLabel,'span','本次将快捷标签主色写入原生同步设置（含 iOS）');
   const footer=add(dialog,'div',null,'rowz');
   const message=add(footer,'div','','grow muted');
   button(footer,'取消',()=>{if(!busy) dialog.close();});
@@ -323,16 +360,18 @@ async function edit(win) {
   }
   async function commit(){
     if (busy || save.disabled) return;
-    const changed=JSON.stringify(keys)!==JSON.stringify(original.map(t=>t.name));
+    const reordered=JSON.stringify(keys)!==JSON.stringify(original.map(t=>t.name));
+    const entries=keys.map(name=>({name,color:(rules.get(name)||fallback(name)).a.toLowerCase()}));
+    const changed=reordered || (sync.checked && entries.some((t,i)=>t.color!==original[i].color.toLowerCase()));
     if (base!==readRules(id) || (changed && JSON.stringify(original)!==JSON.stringify(nativeList(id)))) {
       return win.alert('配置已在其他窗口更新，请重新打开多彩标签。');
     }
     if (changed && !lib.editable) return win.alert('当前库不可写，无法更新快捷键。');
-    if (changed && !win.confirm('将替换此库的原生彩色标签顺序，原有未选中的标签将失去原生颜色。继续吗？\n'+keys.map((n,i)=>(i+1)+'  '+n).join('\n'))) return;
+    const warning=reordered ? '将替换原生快捷键和主色，未选中的标签将失去原生颜色。' : '将更新原生主色，快捷键顺序保持不变。';
+    if (changed && !win.confirm(warning+'启用数据同步后会影响其他设备。继续吗？\n'+entries.map((t,i)=>(i+1)+'  '+t.name+'  '+t.color).join('\n'))) return;
     busy=true; grid.inert=true;
     try {
       if (changed) {
-        const entries=keys.map(name=>({name,color:(rules.get(name)||fallback(name)).a.toLowerCase()}));
         if (entries.length) await Zotero.SyncedSettings.set(id,'tagColors',entries);
         else await Zotero.SyncedSettings.clear(id,'tagColors');
       }
@@ -348,6 +387,7 @@ async function edit(win) {
   dialog.addEventListener('cancel',ev=>{if(busy)ev.preventDefault();});
   dialog.addEventListener('close',()=>dialog.remove());
   dialog.addEventListener('keydown',ev=>ev.stopPropagation());
-  load(); dialog.showModal(); search.focus();
+  if (targetName) search.value=selected;
+  load(); dialog.showModal(); search.focus(); search.select();
 }
 

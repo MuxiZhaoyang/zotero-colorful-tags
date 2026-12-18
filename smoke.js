@@ -16,8 +16,19 @@ startup=async function(){
  await item.saveTx();
  await win.ZoteroPane.selectItem(item.id);
  await Zotero.Promise.delay(500);
- await edit(win);
  const q=s=>doc.querySelector('#zct-editor '+s);
+ async function openTag(name) {
+   win.ZoteroPane.tagSelector.contextTag={name};
+   const cmd=doc.getElementById('assign-color-tag');
+   const guard=e=>{e.stopImmediatePropagation();e.preventDefault();};
+   cmd.addEventListener('command',guard,true);
+   try {cmd.doCommand();} finally {cmd.removeEventListener('command',guard,true);}
+   for(let i=0;i<40&&!q('.preview');i++)await Zotero.Promise.delay(50);
+   if(q('.preview')?.title!==name)throw Error('Context command did not select '+name);
+ }
+ await openTag('Tag8');
+ q('input[type=search]').value='';
+ q('input[type=search]').oninput();
  const originalTags=JSON.stringify(item.getTags());
  const all=s=>Array.from(doc.querySelectorAll('#zct-editor '+s));
  for(let i=0;i<12;i++){
@@ -38,16 +49,30 @@ startup=async function(){
    await q('.primary').onclick();
  }finally{win.confirm=savedConfirm;}
  await Zotero.Promise.delay(800);
+ await openTag('Tag0');
+ const primary=all('input[type=text]')[1];
+ primary.value='#123456';primary.oninput();
+ q('input[type=checkbox]').checked=true;
+ try {
+   win.confirm=()=>true;
+   await q('.primary').onclick();
+ } finally {win.confirm=savedConfirm;}
+ await Zotero.Promise.delay(600);
+ const marks=doc.querySelectorAll('.zct-dots .tag-swatch');
+ const stride=marks[1].getBoundingClientRect().left-marks[0].getBoundingClientRect().left;
+ const expected=parseFloat(win.getComputedStyle(marks[0]).fontSize)*7/13;
+ if(Math.abs(stride-expected)>0.1 || nativeList(item.libraryID)[0].color!=='#123456') throw Error('Spacing or sync failure '+stride+' vs '+expected);
  cache.clear();
  const entries=[...readRules(item.libraryID)];
  const result={
    menu:windows.size, rules:entries.length,
-   rgb:entries.every(([,r])=>r.a==='#1E64E1'&&r.b==='#FF9900'),
+   stride,expected,context:true,sync:true,
+   rgb:entries.every(([name,r])=>r.a===(name==='Tag0'?'#123456':'#1E64E1')&&r.b==='#FF9900'),
    groups:new Set(entries.map(([,r])=>r.group)).size,
    keys:nativeList(item.libraryID).length,
    key9:Zotero.Tags.getColorByPosition(item.libraryID,8).name,
    dots:doc.querySelector('.zct-dots')?.title.split(' · ').length,
-   gradient:doc.querySelector('.zct-dots span')?.style.background,
+   gradient:doc.querySelector('.zct-dots span span')?.style.background,
    labels:doc.querySelectorAll('.zct-label').length,
    unchanged:originalTags===JSON.stringify(item.getTags())
  };

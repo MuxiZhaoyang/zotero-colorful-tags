@@ -5,6 +5,7 @@ function stringsFor(locale) {
     menu: ["多彩标签…","Colorful Tags…"],
     chooseLibrary: ["请先选中一个文献库。","Select a single library first."],
     empty: ["当前库没有标签。请先在 Zotero 中添加标签。","Add a tag to this library in Zotero first."],
+    noMatch: ["没有匹配的标签","No matching tags"],
     title: ["多彩标签","Colorful Tags"],
     search: ["搜索标签","Search tags"],
     group: ["分组","Group"],
@@ -87,16 +88,44 @@ function swatch(doc,r,name) {
   return el;
 }
 
-function paint(win,clean=false) {
+// Only the selector's render pass sees extra colors. Native shortcuts and
+// synced settings continue to use the original map.
+function withLocalColors(original) {
+  return function render(...args) {
+    const ids=this.libraryIDs, state=this.state;
+    const rules=ids?.length===1 && readRules(ids[0]);
+    if (!rules?.size || !state?.tagColors) return original.apply(this,args);
+    const colors=new Map(state.tagColors);
+    for (const [name,r] of rules) {
+      const position=colors.get(name)?.position ?? colors.size;
+      colors.set(name,{color:r.a,position});
+    }
+    this.state={...state,tagColors:colors};
+    try { return original.apply(this,args); }
+    finally { this.state=state; }
+  };
+}
+
+// Choose readable text on custom backgrounds, including very light HEX colors.
+function selectionInk(hex) {
+  const [r,g,b]=[1,3,5].map(i=>{
+    const c=parseInt(hex.slice(i,i+2),16)/255;
+    return c<=0.04045?c/12.92:((c+0.055)/1.055)**2.4;
+  });
+  return .2126*r+.7152*g+.0722*b>.179?'#000':'#fff';
+}
+
+function paint(win,clean=false,rows=null,labels=true) {
   const doc=win.document, pane=win.ZoteroPane;
-  for (const row of doc.querySelectorAll('#zotero-items-tree .row[id*="-row-"]')) {
+  for (const row of rows ?? doc.querySelectorAll('#zotero-items-tree .row[id*="-row-"]')) {
+    if (!row.isConnected) continue;
     const cell=row.querySelector('.cell.title');
     const label=cell?.querySelector('.cell-text');
     if (!label) continue;
     const old=cell.querySelector('.zct-dots');
     const index=Number(row.id.split('-').pop());
     const item=clean ? null : pane.itemsView?.getRow(index)?.ref;
-    const rules=item?.getTags && readRules(item.libraryID);
+    const rules=item?.getTags && item.getItemsListTags && readRules(item.libraryID);
     let dots=[], native=[];
     if (rules?.size) {
       const tags=item.getTags();
@@ -104,7 +133,7 @@ function paint(win,clean=false) {
         native=item.getItemsListTags().filter(t=>!Zotero.Utilities.Internal.containsEmoji(t.tag));
         const seen=new Set(native.map(t=>t.tag));
         dots=native.map(t=>[t.tag,rules.get(t.tag)||plain(t.color)]);
-        for (const {tag} of tags) if (!seen.has(tag) && rules.has(tag)) dots.push([tag,rules.get(tag)]);
+        for (const {tag} of tags) if (!seen.has(tag) && rules.has(tag) && !Zotero.Utilities.Internal.containsEmoji(tag)) dots.push([tag,rules.get(tag)]);
       }
     }
     const original=cell.querySelector('.colored-tag-swatches:not(.zct-dots)');
@@ -128,17 +157,25 @@ function paint(win,clean=false) {
       more.style.cssText='font-size:.85em;margin-inline-start:3px';
       box.append(more);
     }
-    if (Zotero.Prefs.get('ui.tagsAfterTitle')) label.after(box);
-    else label.before(box);
+    if (original) original.before(box);
+    else if (Zotero.Prefs.get('ui.tagsAfterTitle')) label.after(box);
+    else (cell.querySelector('.tag-swatch.emoji') || label).before(box);
   }
+  if (!labels) return;
   let id;
   try { const ids=pane.getSelectedLibraryIDs(); id=ids.length===1 && ids[0]; } catch {}
   const rules=!clean && id && readRules(id);
   for (const el of doc.querySelectorAll('.tag-selector-item > span')) {
     const r=rules && rules.get(el.textContent);
     el.classList.toggle('zct-label',!!r);
-    if (r) el.parentElement.style.setProperty('--zct',r.a);
-    else el.parentElement.style.removeProperty('--zct');
+    const style=el.parentElement.style;
+    if (r) {
+      style.setProperty('--zct',r.a);
+      style.setProperty('--zct-ink',selectionInk(r.a));
+    } else {
+      style.removeProperty('--zct');
+      style.removeProperty('--zct-ink');
+    }
   }
 }
 function attach(win) {
@@ -168,43 +205,79 @@ function attach(win) {
   const style=doc.createElementNS(HTML,'style');
   style.textContent=`
     .zct-hidden{display:none!important}
-    .tag-selector-item:not(.selected) > .zct-label{
-      color:var(--zct)!important;
-      border-bottom:2px solid var(--zct);
+    /* Let Zotero draw its dot and keep the native hover, focus and disabled states. */
+    .tag-selector-item.colored:not(.emoji):has(> .zct-label)::before{
+      background-color:var(--zct);
     }
-    .tag-selector-item.selected:has(> .zct-label){
-      background-color:color-mix(in srgb,var(--zct) 18%,Canvas)!important;
-      background-image:linear-gradient(var(--zct),var(--zct));
-      background-size:100% 2px;
-      background-position:bottom;
-      background-repeat:no-repeat;
-      color:CanvasText!important;
-      opacity:1;
+    .tag-selector-item.colored.selected:not(.emoji):has(> .zct-label){
+      background-color:var(--zct);
     }
-    .tag-selector-item.selected > .zct-label{color:CanvasText!important}
-    .tag-selector-item.colored.selected:has(> .zct-label)::before{
-      background-color:var(--zct)!important;
-      border-color:CanvasText!important;
+    .tag-selector-item.colored.selected:not(.emoji) > .zct-label{
+      color:var(--zct-ink);
     }
   `;
   doc.documentElement.append(style);
-  let frame=0;
-  function schedule() {
-    if (!frame) frame=win.setTimeout(()=>{
-      frame=0;
-      try { paint(win); } catch(e) { Zotero.logError(e); }
-    }, 20);
+  let selector,restoreRender;
+  function ensureSelector(force=false) {
+    const current=win.ZoteroPane?.tagSelector;
+    if (current!==selector) {
+      restoreRender?.();
+      selector=current;
+      restoreRender=null;
+      if (typeof current?.render!=='function') return;
+      const original=current.render;
+      const own=Object.hasOwn(current,'render');
+      const render=withLocalColors(original);
+      current.render=render;
+      restoreRender=()=>{
+        if(current.render!==render) return;
+        if(own) current.render=original;
+        else delete current.render;
+      };
+      force=true;
+    }
+    if (force) selector?.forceUpdate?.();
   }
-  const resize=new win.ResizeObserver(schedule);
+  function schedule() {
+    try { ensureSelector(true); paint(win); } catch(e) { Zotero.logError(e); }
+  }
+  const resize=new win.ResizeObserver(()=>paint(win,false,null,false));
   const tree=doc.getElementById('zotero-items-tree');
   if(tree) resize.observe(tree);
-  const observer=new win.MutationObserver(schedule);
+  // Mutation callbacks run before the next paint, even when Zotero recycles rows.
+  const observer=new win.MutationObserver(records=>{
+    const rows=new Set();
+    let full=false,labels=false;
+    for (const rec of records) {
+      const target=rec.target.nodeType===1 ? rec.target : rec.target.parentElement;
+      if (!target || target.closest('.zct-dots,#zct-editor')) continue;
+      if (target.closest('#zotero-items-tree')) {
+        if (rec.type==='childList' && [...rec.addedNodes,...rec.removedNodes].every(n=>n.classList?.contains('zct-dots'))) continue;
+        const row=target.closest('.row[id*="-row-"]');
+        if (row) rows.add(row);
+        else full=true;
+        continue;
+      }
+      if (target.closest('#zotero-tag-selector,.tag-selector-list,.tag-selector-item')) labels=true;
+      if (!labels || !full) for (const node of rec.addedNodes) {
+        if (node.nodeType!==1) continue;
+        if (!labels && (node.matches('.tag-selector-item') || node.querySelector('.tag-selector-item'))) labels=true;
+        if (!full && (node.id==='zotero-items-tree' || node.querySelector('#zotero-items-tree'))) full=true;
+      }
+    }
+    if (!full && !rows.size && !labels) return;
+    try {
+      if (labels) ensureSelector();
+      paint(win,false,full?null:rows,labels);
+    } catch(e) { Zotero.logError(e); }
+  });
   observer.observe(doc.documentElement,{subtree:true,childList:true,characterData:true});
   windows.set(win,{schedule,close(){
     doc.removeEventListener('popupshowing',onPopup,true);
     doc.removeEventListener('command',assignColor,true);
     observer.disconnect(); resize.disconnect();
-    if (frame) win.clearTimeout(frame);
+    restoreRender?.();
+    selector?.forceUpdate?.();
     doc.querySelector('#zct-editor')?.remove();
     button.remove(); style.remove(); paint(win,true);
   }});
@@ -232,6 +305,8 @@ async function edit(win,targetName) {
   const lib=Zotero.Libraries.get(id);
   const tags=await Zotero.Tags.getAll(id);
   if (!windows.has(win) || doc.getElementById('zct-editor')) return;
+  const currentIDs=win.ZoteroPane.getSelectedLibraryIDs();
+  if (currentIDs.length!==1 || currentIDs[0]!==id) return;
   const original=nativeList(id);
   let keys=original.map(t=>t.name);
   const base=readRules(id), rules=new Map(base);
@@ -278,6 +353,7 @@ async function edit(win,targetName) {
   #zct-editor .grid{display:grid;grid-template-columns:29% 41% 30%;margin:16px 0;border-block:1px solid #8884}
   #zct-editor .panel{padding:15px 12px}
   #zct-editor .panel+.panel{border-left:1px solid #8884}
+  #zct-editor .panel[inert] > :not(.preview){display:none}
   #zct-editor .list{height:320px;overflow:auto}
   #zct-editor .list button{display:block;text-align:left;width:100%;border:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   #zct-editor .wide{width:100%;margin:4px 0}
@@ -324,7 +400,7 @@ async function edit(win,targetName) {
   const append=button(right,ui.append,()=>{
     if (keys.length<9 && !keys.includes(selected)) { keys.push(selected); renderKeys(); }
   },'wide');
-  button(right,ui.importColors,()=>{
+  const importButton=button(right,ui.importColors,()=>{
     for (const t of original) if (!rules.has(t.name)) rules.set(t.name,plain(t.color));
     load();
   },'wide');
@@ -342,15 +418,36 @@ async function edit(win,targetName) {
       row.append(marker(doc,rules.get(name)||fallback(name),name));
       add(row,'span',name,'grow clip').title=name;
       const up=button(row,'↑',()=>{[keys[i-1],keys[i]]=[keys[i],keys[i-1]];renderKeys();});
-      up.disabled=!i; up.title=ui.up;
-      button(row,'×',()=>{keys.splice(i,1);renderKeys();}).title=ui.remove;
+      up.disabled=!i || !lib.editable; up.title=ui.up;
+      const remove=button(row,'×',()=>{keys.splice(i,1);renderKeys();});
+      remove.title=ui.remove; remove.disabled=!lib.editable;
     }
-    append.disabled=keys.length>=9 || keys.includes(selected);
+    append.disabled=!lib.editable || mid.inert || keys.length>=9 || keys.includes(selected);
   }
-  function renderList() {
+  function renderList(navigate=false) {
     const term=search.value.toLowerCase(), f=filter.value;
     const matches=names.filter(n=>n.toLowerCase().includes(term) &&
       (!f || (f==='custom'?rules.has(n):f==='none'?!rules.get(n)?.group:rules.get(n)?.group===f.slice(1))));
+    // Keep the editor on the tag being edited if its group changes mid-entry.
+    if (!navigate && f && !matches.includes(selected) && selected.toLowerCase().includes(term)) {
+      filter.value='';
+      return renderList();
+    }
+    if (navigate) {
+      const next=matches.find(n=>n===search.value) ??
+        (matches.includes(selected)?selected:matches[0]);
+      if (next && (mid.inert || next!==selected)) {
+        selected=next;
+        load();
+        return;
+      }
+    }
+    if (!matches.length && (navigate || !selected.toLowerCase().includes(term))) {
+      mid.inert=true;
+      preview.textContent=ui.noMatch;
+      preview.removeAttribute('title');
+      append.disabled=true;
+    }
     const pos=list.scrollTop;
     list.replaceChildren();
     let end=0;
@@ -363,12 +460,15 @@ async function edit(win,targetName) {
       }
       end+=150;
     }
-    do { more(); } while(end<matches.length && list.scrollHeight<pos+400);
+    // A closed dialog has zero height. Never expand the entire library before opening.
+    do { more(); } while(pos>0 && end<matches.length && list.scrollHeight<pos+400);
     list.onscroll=()=>{if(end<matches.length && list.scrollHeight-list.scrollTop<500) more();};
     list.scrollTop=pos;
     count.textContent=ui.count(matches.length,rules.size);
   }
   function refresh(){
+    mid.inert=false;
+    search.readOnly=filter.disabled=importButton.disabled=false;
     const current=filter.value;
     filter.replaceChildren(); groups.replaceChildren();
     for (const [k,v] of [['',ui.all],['custom',ui.custom],['none',ui.none]]) add(filter,'option',v).value=k;
@@ -381,7 +481,7 @@ async function edit(win,targetName) {
     add(preview,'strong',selected);
     preview.title=selected;
     reset.disabled=!rules.has(selected);
-    message.textContent=ui.local;
+    message.textContent=lib.editable?ui.local:ui.readonly;
     save.disabled=false;
     renderKeys(); renderList();
   }
@@ -392,8 +492,10 @@ async function edit(win,targetName) {
     refresh();
   }
   function change(){
+    if (mid.inert) return;
     const a=color(value.value);
     if (!a) {
+      search.readOnly=filter.disabled=importButton.disabled=true;
       save.disabled=true; message.textContent=ui.invalid;return;
     }
     draft={a,group:group.value.trim()};
@@ -423,7 +525,7 @@ async function edit(win,targetName) {
     } catch(e) {Zotero.logError(e);win.alert(String(e));}
     finally {busy=false;grid.inert=false;}
   }
-  search.oninput=filter.onchange=()=>{list.scrollTop=0;renderList();};
+  search.oninput=filter.onchange=()=>{list.scrollTop=0;renderList(true);};
   group.oninput=change;
   dialog.addEventListener('cancel',ev=>{if(busy)ev.preventDefault();});
   dialog.addEventListener('close',()=>dialog.remove());

@@ -1,12 +1,14 @@
 # Zotero Colorful Tags · 多彩标签
 
-**Zotero 10 · Windows / macOS · English / 简体中文**
+**v1.2.3 · Zotero 10 · Windows / macOS · English / 简体中文**
 
 [English](#english) · [简体中文](#简体中文)
 
 ## English
 
-Color as many tags as you need. Choose a color with the picker, HEX or RGB, reuse it across tags, and organize tags into groups. The item list keeps Zotero’s stacked dots. The nine number keys still work as usual.
+Color as many tags as you need. Choose a color with the picker, HEX or RGB, reuse it across tags, and organize tags into groups. Zotero shows colored tags in bold above uncolored tags, with shortcuts 1–9 first. The item list keeps Zotero’s stacked dots.
+
+**What’s new in v1.2.3** — Newly colored tags now show the correct dot in the tag selector. Switching items no longer briefly shows the old colors. Search and group filters keep the editor focused on a matching tag.
 
 ### Install and use
 
@@ -20,7 +22,9 @@ The interface follows Zotero’s language and defaults to English. Tested on Win
 
 ## 简体中文
 
-为任意数量的标签配色。可用取色器、HEX 或 RGB 指定颜色，多个标签可以同色，也可以按组管理。文献列表沿用 Zotero 原生圆点堆叠，数字键 1–9 继续可用。
+为任意数量的标签配色。可用取色器、HEX 或 RGB 指定颜色，多个标签可以同色，也可以按组管理。左下角的彩色标签以粗体显示在普通标签上方，快捷标签按数字键 1–9 的顺序排在最前。文献列表沿用 Zotero 原生圆点堆叠。
+
+**v1.2.3 更新** — 修复了左下角新配色标签缺少圆点、改色后仍显示旧色，以及切换文献时圆点闪烁的问题。搜索或筛选分组时，编辑区会跟随匹配结果切换。
 
 ### 安装与使用
 
@@ -35,4 +39,4 @@ The interface follows Zotero’s language and defaults to English. Tested on Win
 ## Build · 构建
 
 - Windows (PowerShell 7) — `./build.ps1`
-- macOS — `zip -r -X Zotero-Colorful-Tags.xpi manifest.json bootstrap.js _locales`
+- macOS — `zip -r -X Zotero-Colorful-Tags-1.2.3.xpi manifest.json bootstrap.js _locales`

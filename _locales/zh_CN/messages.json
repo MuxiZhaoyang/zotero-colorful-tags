@@ -3,6 +3,6 @@
     "message": "多彩标签 (Zotero Colorful Tags)"
   },
   "extensionDescription": {
-    "message": "扩展标签配色，支持 HEX、RGB、分组和原生数字快捷键。"
+    "message": "为任意数量的标签配色，支持 HEX、RGB 和分组管理，保留 Zotero 原生圆点堆叠与数字快捷键 1–9。"
   }
 }

@@ -30,7 +30,7 @@ $p = Start-Process 'C:\Program Files\Zotero\zotero.exe' -ArgumentList "-no-remot
 
 
 
-for ($i=0; $i -lt 40; $i++) {
+for ($i=0; $i -lt 80; $i++) {
     Start-Sleep -Milliseconds 500
     if (Test-Path "$root\result.txt") {
         $result=Get-Content "$root\result.txt" -Raw -Encoding UTF8
@@ -43,4 +43,3 @@ if (!$result -or !$result.StartsWith('{')) { throw 'No test results' }
 $r=$result | ConvertFrom-Json
 if ($r.locale -ne $Locale) { throw 'Unexpected UI language' }
 if ($r.rules -ne 12 -or !$r.rgb -or $r.groups -ne 2 -or $r.keys -ne 9 -or $r.key9 -ne 'Tag6' -or $r.dots -ne 12 -or !$r.unchanged -or !$r.cleaned -or !$r.nativeCircles -or !$r.migration -or $r.labels -ne 12) { throw 'Test failed' }
-

@@ -15,10 +15,14 @@ function stringsFor(locale) {
     example: ["#377AD7 或 55,122,215","#377AD7 or 55,122,215"],
     apply: ["应用当前颜色","Apply color"],
     reset: ["移除自定义颜色与分组","Remove color and group"],
-    keys: ["原生快捷键 · 1–9","Zotero shortcuts · 1–9"],
-    order: ["顺序对应数字键，移除后自动前移。","Removing a tag shifts later tags up."],
+    deleteTag: ["从库中删除标签…","Delete tag from library…"],
+    pending: ["请先保存或取消当前修改，再删除标签。","Save or cancel your edits before deleting a tag."],
+    deletePrompt: ["从以下文献库的所有条目中删除此标签？这也会移除它的颜色、分组和快捷键，不会删除文献。","Delete this tag from all items in the following libraries? Its color, group and shortcut will also be removed. Items will be kept."],
+    keys: ["本地快捷键 · 1–9","Local shortcuts · 1–9"],
+    order: ["仅在插件启用时生效。移除后自动前移。","Active only while enabled. Later tags shift up on removal."],
+    useNative: ["沿用原生快捷键","Use Zotero shortcuts"],
     append: ["加入当前标签","Add selected tag"],
-    importColors: ["导入原生配色","Import Zotero colors"],
+    uncolored: ["未配色","Uncolored"],
     cancel: ["取消","Cancel"],
     save: ["保存","Save"],
     remove: ["移除快捷键","Remove shortcut"],
@@ -26,12 +30,12 @@ function stringsFor(locale) {
     all: ["全部标签","All tags"],
     custom: ["已配置","Customized"],
     none: ["未分组","Ungrouped"],
-    local: ["配色仅保存在本机。修改快捷键会更新库的同步设置。","Colors stay on this device. Shortcut changes sync with the library."],
+    local: ["配色、分组和快捷键仅保存在插件本地设置中。","Colors, groups and shortcuts stay in local plugin settings."],
     invalid: ["请输入有效 HEX 或三项 0–255 的 RGB 数值。","Enter a HEX color or three RGB values from 0 to 255."],
     stale: ["配置已在其他窗口更新，请重新打开多彩标签。","Settings changed elsewhere. Reopen Colorful Tags."],
     readonly: ["当前库不可写，无法更新快捷键。","This library is read-only. Shortcuts cannot be changed."],
-    warning: ["将替换原生快捷键和颜色，未选中的标签将失去原生颜色。","This replaces Zotero shortcuts and colors. Tags outside the list will lose their native colors."],
-    confirm: ["启用数据同步后会影响其他设备。继续吗？"," If data sync is enabled, this affects other devices. Continue?"]
+    warning: ["仅在插件启用时使用以下数字键设置，不更改 Zotero 原生颜色。","Use these shortcuts while the plugin is enabled. Zotero colors will stay unchanged."],
+    confirm: ["继续吗？"," Continue?"]
   };
   const ui=Object.fromEntries(Object.entries(messages).map(([k,v])=>[k,v[zh?0:1]]));
   ui.count=(n,m)=>zh ? n+' 个标签 · 已配置 '+m+' 个' :
@@ -43,6 +47,14 @@ const ui=stringsFor(Zotero.locale || Services.locale.appLocaleAsBCP47);
 const windows = new Map();
 const cache = new Map();
 const pref = id => 'extensions.zct.rules.' + id;
+const keyPref = id => 'extensions.zct.shortcuts.' + id;
+// null delegates to Zotero. An empty list explicitly unbinds all nine keys.
+function localKeys(id) {
+  const raw=Zotero.Prefs.get(keyPref(id),true);
+  if (!raw) return null;
+  const keys=JSON.parse(raw);
+  return Array.isArray(keys) && keys.length<=9 && keys.every(k=>typeof k==='string' && k) ? keys : null;
+}
 const HTML = 'http://www.w3.org/1999/xhtml';
 
 function color(value) {
@@ -61,7 +73,17 @@ function readRules(id) {
   if (!cache.has(id)) {
     // Keep the original primary color and group when reading v1.0/1.1 profiles.
     const saved=JSON.parse(Zotero.Prefs.get(pref(id),true) || '[]');
-    cache.set(id,new Map(saved.map(([name,{a,group}])=>[name,{a,group:group||''}])));
+    const rules=new Map(saved.map(([name,{a,group}])=>[name,{a,group:group||''}]));
+    const imported='extensions.zct.imported.'+id;
+    // An empty palette is also a completed import. Never refill cleared colors.
+    if (!Zotero.Prefs.get(imported,true)) {
+      for (const entry of nativeList(id)) {
+        if (!rules.has(entry.name)) rules.set(entry.name,plain(entry.color));
+      }
+      Zotero.Prefs.set(pref(id),JSON.stringify([...rules]),true);
+      Zotero.Prefs.set(imported,true,true);
+    }
+    cache.set(id,rules);
   }
   return cache.get(id);
 }
@@ -77,6 +99,67 @@ function nativeList(id) {
     .sort((a,b)=>a.position-b.position).map(({name,color})=>({name,color}));
 }
 function plain(a) {return {a,group:''};}
+
+function saveRules(id,rules) {
+  Zotero.Prefs.set(pref(id),JSON.stringify([...rules]),true);
+  cache.set(id,rules);
+  for (const state of windows.values()) state.schedule();
+}
+
+function moveRule(id,from,to) {
+  const current=readRules(id);
+  const keys=localKeys(id);
+  if ((!current.has(from) && !keys?.includes(from)) || from===to) return;
+  if (keys?.includes(from)) {
+    const nextKeys=[...new Set(keys.map(k=>k===from?to:k).filter(Boolean))];
+    Zotero.Prefs.set(keyPref(id),JSON.stringify(nextKeys),true);
+  }
+  const next=new Map(current);
+  if (to && current.has(from) && !next.has(to)) next.set(to,current.get(from));
+  next.delete(from);
+  saveRules(id,next);
+}
+
+// Zotero sends one modification per affected item on a tag rename.
+let observerID;
+const tagObserver={
+  notify(event,type,ids,data) {
+    if (event!=='modify' || type!=='item-tag') return;
+    const seen=new Set();
+    for (const key of ids) {
+      const change=data?.[key], old=change?.old?.tag;
+      if (!old || !change.tag) continue;
+      const id=change.libraryID || Zotero.Items.get(Number(key.split('-')[0]))?.libraryID;
+      if (!id || seen.has(id+'\0'+old)) continue;
+      seen.add(id+'\0'+old);
+      moveRule(id,old,change.tag);
+    }
+  }
+};
+
+async function deleteTag(win,ids,name) {
+  if (!ids.length || !name) return false;
+  const libraries=ids.map(id=>Zotero.Libraries.get(id));
+  if (libraries.some(lib=>!lib?.editable)) return false;
+  if (!win.confirm('“'+name+'”\n\n'+ui.deletePrompt+'\n'+libraries.map(l=>l.name).join('\n'))) return false;
+  for (const id of ids) {
+    const tagID=Zotero.Tags.getID(name);
+    if (tagID) await Zotero.Tags.removeFromLibrary(id,tagID);
+    if (Zotero.Tags.getColors(id).has(name)) await Zotero.Tags.setColor(id,name,false);
+    moveRule(id,name);
+  }
+  return true;
+}
+
+async function splitTag(selector,id,name,event) {
+  const tagID=Zotero.Tags.getID(name);
+  if (!tagID || !(await Zotero.Tags.getTagItems(id,tagID)).length) return;
+  if (selector.contextTag?.name!==name || selector.libraryID!==id) return;
+  await selector.openTagSplitterWindow(event);
+  // A cancelled native dialog leaves the original associations intact.
+  if ((await Zotero.Tags.getTagItems(id,tagID)).length) return;
+  moveRule(id,name);
+}
 
 function swatch(doc,r,name) {
   // Let Zotero size and overlap each 12/13 em slot, including its selected-row border.
@@ -94,15 +177,29 @@ function withLocalColors(original) {
   return function render(...args) {
     const ids=this.libraryIDs, state=this.state;
     const rules=ids?.length===1 && readRules(ids[0]);
-    if (!rules?.size || !state?.tagColors) return original.apply(this,args);
-    const colors=new Map(state.tagColors);
+    if (!rules || !state?.tagColors || (!rules.size && !state.tagColors.size)) return original.apply(this,args);
+    const colors=new Map();
+    const visible=new Set(state.tags.map(tag=>tag.tag));
     for (const [name,r] of rules) {
-      const position=colors.get(name)?.position ?? colors.size;
-      colors.set(name,{color:r.a,position});
+      // Native shortcut colors may be standalone. Local rules never create tags.
+      if (!state.tagColors.has(name) && !visible.has(name)) continue;
+      colors.set(name,{color:r.a,position:colors.size});
     }
-    this.state={...state,tagColors:colors};
-    try { return original.apply(this,args); }
-    finally { this.state=state; }
+    const keys=localKeys(ids[0]) ?? Array.from(state.tagColors.keys());
+    if (keys) {
+      let position=0;
+      for (const name of new Set([...keys,...colors.keys()])) {
+        if (colors.has(name)) colors.get(name).position=position++;
+      }
+    }
+    // Render through a private receiver. Never assign to the React component's
+    // state or write computed widths back into its native caches.
+    const scope=Object.create(this);
+    scope.state={...state,tagColors:colors};
+    scope.widths=new Map(this.widths);
+    scope.widthsBold=new Map(this.widthsBold);
+    scope.divMeasure=null;
+    return original.apply(scope,args);
   };
 }
 
@@ -126,18 +223,19 @@ function paint(win,clean=false,rows=null,labels=true) {
     const index=Number(row.id.split('-').pop());
     const item=clean ? null : pane.itemsView?.getRow(index)?.ref;
     const rules=item?.getTags && item.getItemsListTags && readRules(item.libraryID);
-    let dots=[], native=[];
+    const dots=[];
     if (rules?.size) {
-      const tags=item.getTags();
-      if (tags.some(t=>rules.has(t.tag))) {
-        native=item.getItemsListTags().filter(t=>!Zotero.Utilities.Internal.containsEmoji(t.tag));
-        const seen=new Set(native.map(t=>t.tag));
-        dots=native.map(t=>[t.tag,rules.get(t.tag)||plain(t.color)]);
-        for (const {tag} of tags) if (!seen.has(tag) && rules.has(tag) && !Zotero.Utilities.Internal.containsEmoji(tag)) dots.push([tag,rules.get(tag)]);
+      for (const {tag} of item.getTags()) {
+        if (rules.has(tag) && !Zotero.Utilities.Internal.containsEmoji(tag)) dots.push([tag,rules.get(tag)]);
+      }
+      if (dots.length>1) {
+        const keys=localKeys(item.libraryID) ?? Array.from(Zotero.Tags.getColors(item.libraryID).keys());
+        const rank=name=>{const i=keys.indexOf(name);return i<0?Infinity:i;};
+        dots.sort(([a],[b])=>rank(a)-rank(b));
       }
     }
     const original=cell.querySelector('.colored-tag-swatches:not(.zct-dots)');
-    if (original) original.classList.toggle('zct-hidden',!!dots.length);
+    if (original) original.classList.toggle('zct-hidden',!!rules);
     if (!dots.length) { old?.remove(); continue; }
     const em=parseFloat(win.getComputedStyle(cell).fontSize)||13;
     const key=cell.clientWidth+':'+em+JSON.stringify(dots);
@@ -178,9 +276,39 @@ function paint(win,clean=false,rows=null,labels=true) {
     }
   }
 }
+function shortcut(win,event) {
+  if (event.defaultPrevented || event.isComposing || event.ctrlKey || event.altKey ||
+      event.shiftKey || event.metaKey || !/^(Digit|Numpad)[1-9]$/.test(event.code) ||
+      event.key!==event.code.slice(-1)) return;
+  const target=event.target;
+  if (!target.closest?.('#zotero-items-tree .virtualized-table') ||
+      target.isContentEditable || target.closest('input,textarea,select,button,[contenteditable=true]') ||
+      win.document.getElementById('zct-editor')) return;
+  const pane=win.ZoteroPane,ids=pane.getSelectedLibraryIDs();
+  if (ids.length!==1 || !Zotero.Libraries.get(ids[0])?.editable) return;
+  const keys=localKeys(ids[0]);
+  if (!keys) return;
+  const name=keys[Number(event.key)-1];
+  if (!name && !Zotero.Tags.getColorByPosition(ids[0],Number(event.key)-1)) return;
+  event.preventDefault();
+  event.stopImmediatePropagation();
+  if (!name || event.repeat) return;
+  const items=pane.itemsView.getSelectedItems();
+  if (!items.length || items.some(item=>item.libraryID!==ids[0] || !item.isEditable())) return;
+  // Match Zotero's multi-selection toggle. Only a user's digit command edits tags.
+  Zotero.DB.executeTransaction(async()=>{
+    const remove=items.some(item=>item.hasTag(name));
+    Zotero.UndoHistory.stageAction(remove?'undo-action-remove-tag':'undo-action-add-tag',{count:items.length});
+    for (const item of items) {
+      if (remove ? item.removeTag(name) : item.addTag(name)) await item.save();
+    }
+  }).catch(e=>{Zotero.logError(e);win.alert(String(e));});
+}
 function attach(win) {
   if (windows.has(win)) return;
   const doc=win.document;
+  const keydown=event=>shortcut(win,event);
+  doc.addEventListener('keydown',keydown,true);
   // The macOS global menu can be rebuilt while the library window is open.
   const button=doc.createXULElement('menuitem');
   button.setAttribute('label',ui.menu);
@@ -193,15 +321,25 @@ function attach(win) {
   mountMenu();
   function onPopup(e){if(e.target.id==='menu_ToolsPopup') mountMenu();}
   doc.addEventListener('popupshowing',onPopup,true);
-  function assignColor(event) {
-    if (event.target.id!=='assign-color-tag') return;
-    const name=win.ZoteroPane.tagSelector?.contextTag?.name;
+  function tagCommand(event) {
+    const cmd=event.target.id;
+    if (!['assign-color-tag','delete-tag','split-tag'].includes(cmd)) return;
+    const selector=win.ZoteroPane.tagSelector;
+    const name=selector?.contextTag?.name;
     if (!name) return;
     event.preventDefault();
     event.stopImmediatePropagation();
-    edit(win,name).catch(e=>{Zotero.logError(e);win.alert(String(e));});
+    const ids=Array.from(selector.libraryIDs);
+    if (event.target.disabled || selector.state.viewOnly || !ids.length) return;
+    if (cmd!=='delete-tag' && ids.length!==1) return;
+    const action=cmd==='delete-tag' ? deleteTag(win,ids,name) :
+      cmd==='split-tag' ? splitTag(selector,ids[0],name,event) : edit(win,name);
+    action.catch(e=>{Zotero.logError(e);win.alert(String(e));});
   }
-  doc.addEventListener('command',assignColor,true);
+  // Zotero cancels the first document-level event and dispatches it again
+  // after closing the popup. Handle only the event that reaches this menu.
+  const tagMenu=doc.getElementById('tag-menu');
+  tagMenu?.addEventListener('command',tagCommand,true);
   const style=doc.createElementNS(HTML,'style');
   style.textContent=`
     .zct-hidden{display:none!important}
@@ -273,24 +411,42 @@ function attach(win) {
   });
   observer.observe(doc.documentElement,{subtree:true,childList:true,characterData:true});
   windows.set(win,{schedule,close(){
+    doc.removeEventListener('keydown',keydown,true);
     doc.removeEventListener('popupshowing',onPopup,true);
-    doc.removeEventListener('command',assignColor,true);
+    tagMenu?.removeEventListener('command',tagCommand,true);
     observer.disconnect(); resize.disconnect();
     restoreRender?.();
-    selector?.forceUpdate?.();
     doc.querySelector('#zct-editor')?.remove();
-    button.remove(); style.remove(); paint(win,true);
+    button.remove(); style.remove();
+    for (const node of doc.querySelectorAll('.zct-dots')) node.remove();
+    for (const node of doc.querySelectorAll('.zct-hidden')) node.classList.remove('zct-hidden');
+    for (const node of doc.querySelectorAll('.zct-label')) {
+      node.classList.remove('zct-label');
+      node.parentElement.style.removeProperty('--zct');
+      node.parentElement.style.removeProperty('--zct-ink');
+    }
+    selector?.forceUpdate?.();
+    win.ZoteroPane?.itemsView?.tree?.invalidate();
   }});
   schedule();
 }
 async function startup() {
   await Zotero.initializationPromise;
+  observerID=Zotero.Notifier.registerObserver(tagObserver,['item-tag'],'zct');
   for (const win of Zotero.getMainWindows()) attach(win);
 }
 function onMainWindowLoad({window}) {attach(window);}
-function onMainWindowUnload({window}) {windows.delete(window);}
+function onMainWindowUnload({window}) {
+  const state=windows.get(window);
+  windows.delete(window);
+  if (!window.closed) state?.close();
+}
 function shutdown() {
-  for (const state of windows.values()) state.close();
+  if (observerID!=null) Zotero.Notifier.unregisterObserver(observerID);
+  observerID=null;
+  for (const state of windows.values()) {
+    try { state.close(); } catch(e) { Zotero.logError(e); }
+  }
   windows.clear(); cache.clear();
 }
 function install(){}
@@ -307,12 +463,17 @@ async function edit(win,targetName) {
   if (!windows.has(win) || doc.getElementById('zct-editor')) return;
   const currentIDs=win.ZoteroPane.getSelectedLibraryIDs();
   if (currentIDs.length!==1 || currentIDs[0]!==id) return;
-  const original=nativeList(id);
-  let keys=original.map(t=>t.name);
-  const base=readRules(id), rules=new Map(base);
-  const names=Array.from(new Set([...tags.map(t=>t.tag),...keys,...rules.keys()])).sort((a,b)=>a.localeCompare(b));
+  const nativeKeys=nativeList(id).map(t=>t.name);
+  const previous=localKeys(id);
+  const initialKeys=previous ?? nativeKeys;
+  let keys=initialKeys.slice(), delegate=previous===null;
+  const base=readRules(id);
+  const names=Array.from(new Set([...tags.map(t=>t.tag),...nativeKeys,...keys])).sort((a,b)=>a.localeCompare(b));
+  const existing=new Set(names);
+  const rules=new Map([...base].filter(([n])=>existing.has(n)));
+  const initial=JSON.stringify([...rules]);
   if (!names.length) return win.alert(ui.empty);
-  let selected=names.includes(targetName)?targetName:names[0], draft, busy=false;
+  let selected=existing.has(targetName)?targetName:(names.find(n=>!rules.has(n))??names[0]), draft, busy=false;
   function add(parent,type,text,cls) {
     const node=doc.createElementNS(HTML,type);
     if (text!=null) node.textContent=text;
@@ -394,40 +555,57 @@ async function edit(win,targetName) {
   }
   button(mid,ui.apply,change,'wide');
   const reset=button(mid,ui.reset,()=>{rules.delete(selected);load();},'wide');
+  const removeTag=button(mid,ui.deleteTag,async()=>{
+    if (busy || mid.inert || !lib.editable) return;
+    if (save.disabled || JSON.stringify([...rules])!==initial || keysChanged()) return win.alert(ui.pending);
+    if (base!==readRules(id)) return win.alert(ui.stale);
+    busy=true; grid.inert=true;
+    try {
+      if (await deleteTag(win,[id],selected)) dialog.close();
+    } catch(e) {Zotero.logError(e);win.alert(String(e));}
+    finally {busy=false;grid.inert=false;}
+  },'wide zct-delete');
+  removeTag.disabled=!lib.editable;
+  removeTag.style.color='var(--accent-red, #c33)';
   add(right,'strong',ui.keys);
   add(right,'div',ui.order,'muted');
   const slots=add(right,'div');
   const append=button(right,ui.append,()=>{
-    if (keys.length<9 && !keys.includes(selected)) { keys.push(selected); renderKeys(); }
+    if (keys.length<9 && !keys.includes(selected)) { delegate=false; keys.push(selected); renderKeys(); }
   },'wide');
-  const importButton=button(right,ui.importColors,()=>{
-    for (const t of original) if (!rules.has(t.name)) rules.set(t.name,plain(t.color));
-    load();
+  const useNative=button(right,ui.useNative,()=>{
+    delegate=true; keys=nativeKeys.slice(); renderKeys();
   },'wide');
   const footer=add(dialog,'div',null,'rowz');
   const message=add(footer,'div','','grow muted');
   button(footer,ui.cancel,()=>{if(!busy) dialog.close();});
   const save=button(footer,ui.save,commit,'primary');
-  const fallback=name=>plain(original.find(t=>t.name===name)?.color || '#4366CB');
   function renderKeys() {
     slots.replaceChildren();
     for (let i=0;i<9;i++) {
       const name=keys[i], row=add(slots,'div',null,'slot');
       add(row,'strong',String(i+1));
       if (!name) {add(row,'span','—','muted');continue;}
-      row.append(marker(doc,rules.get(name)||fallback(name),name));
+      if (rules.has(name)) row.append(marker(doc,rules.get(name),name));
       add(row,'span',name,'grow clip').title=name;
-      const up=button(row,'↑',()=>{[keys[i-1],keys[i]]=[keys[i],keys[i-1]];renderKeys();});
+      const up=button(row,'↑',()=>{delegate=false;[keys[i-1],keys[i]]=[keys[i],keys[i-1]];renderKeys();});
       up.disabled=!i || !lib.editable; up.title=ui.up;
-      const remove=button(row,'×',()=>{keys.splice(i,1);renderKeys();});
+      const remove=button(row,'×',()=>{delegate=false;keys.splice(i,1);renderKeys();});
       remove.title=ui.remove; remove.disabled=!lib.editable;
     }
     append.disabled=!lib.editable || mid.inert || keys.length>=9 || keys.includes(selected);
+    useNative.disabled=delegate || !lib.editable;
   }
   function renderList(navigate=false) {
     const term=search.value.toLowerCase(), f=filter.value;
-    const matches=names.filter(n=>n.toLowerCase().includes(term) &&
-      (!f || (f==='custom'?rules.has(n):f==='none'?!rules.get(n)?.group:rules.get(n)?.group===f.slice(1))));
+    const pending=[],configured=[];
+    for (const n of names) {
+      if (!n.toLowerCase().includes(term)) continue;
+      const r=rules.get(n);
+      if (f && !(f==='custom'?r:f==='uncolored'?!r:f==='none'?!r?.group:r?.group===f.slice(1))) continue;
+      (r?configured:pending).push(n);
+    }
+    const matches=pending.concat(configured);
     // Keep the editor on the tag being edited if its group changes mid-entry.
     if (!navigate && f && !matches.includes(selected) && selected.toLowerCase().includes(term)) {
       filter.value='';
@@ -468,16 +646,18 @@ async function edit(win,targetName) {
   }
   function refresh(){
     mid.inert=false;
-    search.readOnly=filter.disabled=importButton.disabled=false;
+    search.readOnly=filter.disabled=false;
     const current=filter.value;
     filter.replaceChildren(); groups.replaceChildren();
-    for (const [k,v] of [['',ui.all],['custom',ui.custom],['none',ui.none]]) add(filter,'option',v).value=k;
+    for (const [k,v] of [['',ui.all],['uncolored',ui.uncolored],['custom',ui.custom],['none',ui.none]]) add(filter,'option',v).value=k;
     for(const g of new Set([...rules.values()].map(r=>r.group).filter(Boolean))) {
       add(filter,'option',g).value=':'+g; add(groups,'option',g).value=g;
     }
     filter.value=current;
     if (filter.selectedIndex<0) filter.selectedIndex=0;
-    preview.replaceChildren(marker(doc,draft,selected,17));
+    preview.replaceChildren();
+    if (rules.has(selected)) preview.append(marker(doc,draft,selected,17));
+    else add(preview,'span',ui.uncolored+' · ','muted');
     add(preview,'strong',selected);
     preview.title=selected;
     reset.disabled=!rules.has(selected);
@@ -486,7 +666,7 @@ async function edit(win,targetName) {
     renderKeys(); renderList();
   }
   function load(){
-    draft=rules.get(selected)||fallback(selected);
+    draft=rules.get(selected)||plain('#4366CB');
     group.value=draft.group;
     picker.value=value.value=draft.a;
     refresh();
@@ -495,32 +675,30 @@ async function edit(win,targetName) {
     if (mid.inert) return;
     const a=color(value.value);
     if (!a) {
-      search.readOnly=filter.disabled=importButton.disabled=true;
+      search.readOnly=filter.disabled=true;
       save.disabled=true; message.textContent=ui.invalid;return;
     }
     draft={a,group:group.value.trim()};
     picker.value=a;
     rules.set(selected,draft); refresh();
   }
+  function keysChanged(){return JSON.stringify(delegate?null:keys)!==JSON.stringify(previous);}
   async function commit(){
     if (busy || save.disabled) return;
-    const changed=JSON.stringify(keys)!==JSON.stringify(original.map(t=>t.name));
-    const entries=keys.map(name=>({name,color:(rules.get(name)||fallback(name)).a.toLowerCase()}));
-    if (base!==readRules(id) || (changed && JSON.stringify(original)!==JSON.stringify(nativeList(id)))) {
+    const changed=keysChanged();
+    if (base!==readRules(id) || (changed && JSON.stringify(previous)!==JSON.stringify(localKeys(id)))) {
       return win.alert(ui.stale);
     }
     if (changed && !lib.editable) return win.alert(ui.readonly);
     const warning=ui.warning;
-    if (changed && !win.confirm(warning+ui.confirm+'\n'+entries.map((t,i)=>(i+1)+'  '+t.name+'  '+t.color).join('\n'))) return;
+    if (changed && !win.confirm(warning+ui.confirm+'\n'+keys.map((name,i)=>(i+1)+'  '+name).join('\n'))) return;
     busy=true; grid.inert=true;
     try {
       if (changed) {
-        if (entries.length) await Zotero.SyncedSettings.set(id,'tagColors',entries);
-        else await Zotero.SyncedSettings.clear(id,'tagColors');
+        if (delegate) Zotero.Prefs.clear(keyPref(id),true);
+        else Zotero.Prefs.set(keyPref(id),JSON.stringify(keys),true);
       }
-      Zotero.Prefs.set(pref(id),JSON.stringify([...rules]),true);
-      cache.set(id,rules);
-      for (const state of windows.values()) state.schedule();
+      saveRules(id,rules);
       dialog.close();
     } catch(e) {Zotero.logError(e);win.alert(String(e));}
     finally {busy=false;grid.inert=false;}

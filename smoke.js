@@ -18,6 +18,15 @@ startup=async function(){
  await item.saveTx();
  await win.ZoteroPane.selectItem(item.id);
  await Zotero.Promise.delay(500);
+ const snapshot=async()=>JSON.stringify({
+   native:nativeList(item.libraryID),
+   synced:Zotero.SyncedSettings.get(item.libraryID,'tagColors'),
+   db:await Zotero.DB.columnQueryAsync("SELECT value FROM syncedSettings WHERE libraryID=? AND setting='tagColors'",[item.libraryID]),
+   tags:await Zotero.DB.columnQueryAsync("SELECT tagID||'-'||type FROM itemTags WHERE itemID=? ORDER BY tagID",[item.id]),
+   methods:JSON.stringify(item.getTags())
+ });
+ const baseline=await snapshot();
+ if(nativeList(item.libraryID).length)throw Error('Expected an uncolored library');
  const q=s=>doc.querySelector('#zct-editor '+s);
  async function openTag(name) {
    win.ZoteroPane.tagSelector.contextTag={name};
@@ -40,12 +49,15 @@ startup=async function(){
  q('input[type=search]').oninput();
  const originalTags=JSON.stringify(item.getTags());
  const all=s=>Array.from(doc.querySelectorAll('#zct-editor '+s));
+ if(all('.list button').at(-1)?.title!=='Tag8')throw Error('Legacy colored tag should be last');
+ const targets=Array.from({length:12},(_,i)=>'Tag'+i).sort((a,b)=>a.localeCompare(b));
  for(let i=0;i<12;i++){
-   all('.list button')[i].click();
+   all('.list button').find(el=>el.title===targets[i]).click();
    const [group,primary]=all('input[type=text]');
    group.value='Group'+(i%2);
    primary.value='rgb(30,100,225)';
    primary.oninput();
+   if(q('.list button').title!=='ZZZ-plain' && i===11)throw Error('Uncolored tag was not first');
    if(i<9) q('.panel:last-child button.wide').click();
  }
  const savedConfirm=win.confirm;
@@ -62,7 +74,7 @@ startup=async function(){
  const marks=doc.querySelectorAll('.zct-dots .tag-swatch');
  const stride=marks[1].getBoundingClientRect().left-marks[0].getBoundingClientRect().left;
  const expected=parseFloat(win.getComputedStyle(marks[0]).fontSize)*7/13;
- if(Math.abs(stride-expected)>0.1 || nativeList(item.libraryID)[0].color!=='#1e64e1') throw Error('Spacing or shortcut failure '+stride+' vs '+expected);
+ if(Math.abs(stride-expected)>0.1 || baseline!==await snapshot()) throw Error('Spacing or isolation failure '+stride+' vs '+expected);
  if(![...marks].every(m=>!m.children.length && m.classList.contains('colored') && !m.style.background))throw Error('Non-native marker');
  if(!doc.getElementById('zct-tools') || q('.preview'))throw Error('Menu or keyboard failure');
  const label=name=>Array.from(doc.querySelectorAll('.tag-selector-item > .zct-label')).find(el=>el.textContent===name);
@@ -72,10 +84,10 @@ startup=async function(){
  const colored=panel.filter(el=>el.classList.contains('colored'));
  if(!plainTag || colored.length!==12 || panel.at(-1)!==plainTag ||
     colored.some((el,i)=>el!==panel[i] || win.getComputedStyle(el).fontWeight!=='600') ||
-    colored.slice(0,9).some((el,i)=>el.textContent!==nativeList(item.libraryID)[i].name) ||
+    colored.slice(0,9).some((el,i)=>el.textContent!==localKeys(item.libraryID)[i]) ||
     win.getComputedStyle(plainTag).fontWeight==='600' ||
     plainTag.getBoundingClientRect().top<=colored.at(-1).getBoundingClientRect().bottom ||
-    win.ZoteroPane.tagSelector.state.tagColors.size!==9)
+    win.ZoteroPane.tagSelector.state.tagColors.size!==0)
    throw Error('Tag partition: '+panel.map(el=>[el.textContent,el.className,win.getComputedStyle(el).fontWeight,el.offsetTop].join('/')).join(','));
  function dot(name){
    const css=win.getComputedStyle(label(name).parentElement,'::before');
@@ -128,8 +140,8 @@ startup=async function(){
    stride,expected,context:true,migration:true,nativeCircles:true,
    rgb:entries.every(([name,r])=>r.a===(name==='Tag0'?'#123456':'#1E64E1')&&Object.keys(r).length===2),
    groups:new Set(entries.map(([,r])=>r.group)).size,
-   keys:nativeList(item.libraryID).length,
-   key9:Zotero.Tags.getColorByPosition(item.libraryID,8).name,
+   keys:localKeys(item.libraryID).length,
+   key9:localKeys(item.libraryID)[8],
    dots:Math.max(...Array.from(doc.querySelectorAll('.zct-dots'),el=>el.title.split(' · ').length)),
    labels:doc.querySelectorAll('.zct-label').length,
    unchanged:originalTags===JSON.stringify(item.getTags())
@@ -148,6 +160,11 @@ startup=async function(){
  if(rects.some((a,i)=>rects.slice(i+1).some(b=>a.top===b.top && a.right>b.left && b.right>a.left)))throw Error('Overlapping tag cells');
  const delay=ms=>Zotero.Promise.delay(ms);
  const assert=(ok,why)=>{if(!ok)throw Error(why);};
+ shutdown();await delay(350);
+ assert(baseline===await snapshot() && !doc.querySelector('.tag-selector-item.colored,.zct-label,.zct-dots,.zct-hidden,[style*="--zct"],#zct-tools,#zotero-items-tree .tag-swatch.colored'),'Empty palette not restored');
+ await startReal();await delay(350);
+ assert(baseline===await snapshot() && dot('Tag0')==='rgb(18, 52, 86)','Local colors lost');
+ result.emptyIsolation=true;
  await openTag('NewTag');
  const light=all('input[type=text]')[1];
  light.value='#FFEE99';light.oninput();
@@ -157,27 +174,64 @@ startup=async function(){
    win.getComputedStyle(label('NewTag').parentElement).backgroundColor==='rgb(255, 238, 153)','Light contrast');
  label('NewTag').click();await delay(400);
  await openTag('NewTag');
- all('.panel:nth-child(2) button.wide').at(-1).click();
+ all('.panel:nth-child(2) button.wide')[1].click();
  await q('.primary').onclick();await delay(350);
  const resetTag=Array.from(doc.querySelectorAll('.tag-selector-item')).find(el=>el.textContent==='NewTag');
  assert(resetTag && !resetTag.classList.contains('colored') && !label('NewTag') &&
    resetTag.offsetTop>label('Tag9').parentElement.offsetTop,'Reset did not restore plain tag');
  result.reset=true;
+ async function menuDelete(name,answer) {
+   const selector=win.ZoteroPane.tagSelector;
+   selector.contextTag={name};
+   let asked=0;
+   try {
+     win.confirm=message=>{if(message.includes(name))asked++;return answer;};
+     doc.getElementById('delete-tag').doCommand();
+     await delay(250);
+   } finally {win.confirm=savedConfirm;}
+   assert(asked===1,'Unexpected deletion prompt count '+asked);
+   await delay(400);
+ }
+ const hasLabel=name=>Array.from(doc.querySelectorAll('.tag-selector-item > span')).some(el=>el.textContent===name);
+ await menuDelete('Tag9',false);
+ assert(item.hasTag('Tag9') && second.hasTag('Tag9') && label('Tag9'),'Cancel lost tag');
+ await menuDelete('Tag9',true);
+ assert(!item.hasTag('Tag9') && !second.hasTag('Tag9') && !hasLabel('Tag9') && !readRules(item.libraryID).has('Tag9'),'Ghost tag');
+ const oldRule=readRules(item.libraryID).get('Tag8');
+ await Zotero.Tags.rename(item.libraryID,'Tag8','Renamed');
+ await delay(400);
+ assert(!hasLabel('Tag8') && label('Renamed') && readRules(item.libraryID).get('Renamed')?.group===oldRule.group,'Rename lost group');
+ await openTag('Renamed');
+ try {
+   win.confirm=()=>false;
+   await q('.zct-delete').onclick();
+   assert(item.hasTag('Renamed') && q('.preview'),'Editor cancel lost tag');
+   win.confirm=()=>true;
+   await q('.zct-delete').onclick();
+ }finally{win.confirm=savedConfirm;}
+ await delay(400);
+ assert(!item.hasTag('Renamed') && !hasLabel('Renamed') && !readRules(item.libraryID).has('Renamed'),'Editor deletion failed');
+ result.tagActions=true;
  const before=Zotero.Prefs.get(pref(item.libraryID),true);
  const beforeKeys=JSON.stringify(nativeList(item.libraryID));
  doc.getElementById('zct-tools').doCommand();
  for(let i=0;i<50&&!q('.preview');i++)await delay(40);
  const search=q('input[type=search]'),filter=q('select');
+ assert(q('.preview').title===q('.list button').title && q('.preview').title==='NewTag','Initial editor selection');
+ filter.value='uncolored';filter.onchange();
+ assert(all('.list button').map(el=>el.title).join(',')==='NewTag,ZZZ-plain','Uncolored filter');
+ filter.value='';filter.onchange();
+ result.uncoloredFirst=true;
  const find=s=>{search.value=s;search.oninput();};
- find('Tag9');
+ find('Tag7');
  result.search=q('.preview').title;
- assert(result.search==='Tag9','Wrong search target');
+ assert(result.search==='Tag7','Wrong search target');
  find('missing-tag');
  result.emptySearch=q('.panel:nth-child(2)').inert;
  assert(result.emptySearch,'Empty search allows editing');
  find('');
  filter.value=':Group1'; filter.onchange();
- assert(all('.list button').length===6,'Group filter');
+ assert(all('.list button').length===5,'Group filter');
  assert(q('.list button.active')?.title===q('.preview').title,'Wrong group target');
  const input=all('input[type=text]')[1];
  input.value='rgb(256,0,1)'; input.oninput();
@@ -196,9 +250,9 @@ startup=async function(){
  assert(before===Zotero.Prefs.get(pref(item.libraryID),true) && !q('.preview'),'Cancel persisted');
  result.cancel=true;
  await win.ZoteroPane.selectItem(second.id);
- const key=Zotero.Tags.getColorByPosition(item.libraryID,8).name;
+ const key=localKeys(item.libraryID)[8];
  for(const expected of [true,false]){
-   view.handleKeyDown(new win.KeyboardEvent('keydown',{key:'9',code:'Digit9'}));
+   doc.querySelector('#zotero-items-tree .virtualized-table').dispatchEvent(new win.KeyboardEvent('keydown',{bubbles:true,cancelable:true,key:'9',code:'Digit9'}));
    for(let i=0;i<30 && second.hasTag(key)!==expected;i++)await delay(50);
    assert(second.hasTag(key)===expected,'Digit9 toggle');
    await delay(250);
@@ -231,6 +285,7 @@ startup=async function(){
  largeSearch.value='测试-319';largeSearch.oninput();
  assert(q('.preview').title==='测试-319','Search outside first batch');
  assert(q('.panel:last-child button.wide').disabled,'Read-only shortcut allowed');
+ assert(q('.zct-delete').disabled,'Read-only deletion allowed');
  q('.palette button').click();
  await q('.primary').onclick();await delay(300);
  assert(readRules(library.libraryID).has('测试-319') && !nativeList(library.libraryID).length,'Read-only local settings');
@@ -240,10 +295,44 @@ startup=async function(){
  result.libraries=true;
  shutdown();
  await delay(300);
- assert(doc.querySelectorAll('.tag-selector-item.colored').length===9,'Native selector not restored');
+ assert(doc.querySelectorAll('.tag-selector-item.colored').length===0,'Native selector not restored');
  result.cleaned=!doc.querySelector('.zct-dots,.zct-hidden,.zct-label,#zct-tools');
+ await Zotero.Tags.setColor(item.libraryID,'Tag0','#ff6666');
+ await Zotero.Tags.setColor(item.libraryID,'Tag4','#5fb236');
+ await delay(350);
+ const nativeBefore=await snapshot();
+ await startReal();await delay(350);
+ await openTag('Tag0');
+ all('input[type=text]')[0].value='LocalOnly'; all('input[type=text]')[0].oninput();
+ await q('.primary').onclick();await delay(350);
+ assert(nativeBefore===await snapshot() && dot('Tag0')==='rgb(18, 52, 86)','Existing palette overwritten');
+ shutdown();await delay(350);
+ assert(nativeBefore===await snapshot() && doc.querySelectorAll('.tag-selector-item.colored').length===2 &&
+   doc.querySelector('.tag-selector-item[data-color="#ff6666"]') && !doc.querySelector('[style*="--zct"],.zct-dots,.zct-label'),'Native palette not restored');
+ result.existingIsolation=true;
  await startReal();await delay(350);
  assert(dot('Tag0')==='rgb(18, 52, 86)' && doc.querySelectorAll('#zct-tools').length===1,'Re-enable');
+ const savedDialog=win.openDialog;
+ try {
+   const selector=win.ZoteroPane.tagSelector;
+   let splits=0;
+   selector.contextTag={name:'Tag1'};
+   win.openDialog=(url,title,flags,source,out)=>{
+     assert(url.includes('longTagFixer') && source.oldTag==='Tag1','Wrong split target');
+     if(++splits===2) out.result={op:'split',tags:['PartA','PartB']};
+   };
+   doc.getElementById('split-tag').doCommand();await delay(400);
+   assert(splits===1 && item.hasTag('Tag1') && label('Tag1'),'Split cancellation');
+   doc.getElementById('split-tag').doCommand();await delay(700);
+   assert(splits===2 && item.hasTag('PartA') && item.hasTag('PartB') && !item.hasTag('Tag1')
+     && !hasLabel('Tag1') && !readRules(item.libraryID).has('Tag1') && !Zotero.Tags.getColor(item.libraryID,'Tag1'),'Split cleanup');
+   result.split=true;
+ } finally {win.openDialog=savedDialog;}
+ await menuDelete('Tag0',true);
+ assert(!item.hasTag('Tag0') && !second.hasTag('Tag0') && other.hasTag('Tag0') &&
+   readRules(library.libraryID).has('Tag0') && !hasLabel('Tag0') &&
+   !Zotero.Tags.getColor(item.libraryID,'Tag0'),'Shortcut deletion / library isolation');
+ result.nativeDelete=true;
  shutdown();
  result.reloaded=true;
  await log(JSON.stringify(result));

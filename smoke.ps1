@@ -1,13 +1,26 @@
-param([ValidateSet('zh-CN','en-US')][string]$Locale='en-US')
+param([ValidateSet('zh-CN','en-US')][string]$Locale='en-US',[switch]$Lifecycle)
+$ErrorActionPreference='Stop'
 $root = Join-Path $PWD ("zct-" + [guid]::NewGuid())
 $addon = "$root\stage"
 New-Item -ItemType Directory -Path $addon,"$root\data" | Out-Null
 Copy-Item manifest.json,bootstrap.js $addon
 Copy-Item -Recurse _locales $addon
-Get-Content smoke.js -Raw | Add-Content "$addon\bootstrap.js" -Encoding utf8NoBOM
 New-Item -ItemType Directory "$root\extensions" | Out-Null
-tar -acf "$root\extensions\colorful-tags@zct.local.zip" -C $addon manifest.json bootstrap.js _locales
-Rename-Item "$root\extensions\colorful-tags@zct.local.zip" colorful-tags@zct.local.xpi
+$testID='colorful-tags@zct.local'
+if ($Lifecycle) {
+    $manifest=Get-Content manifest.json -Raw | ConvertFrom-Json
+    Copy-Item "Zotero-Colorful-Tags-$($manifest.version).xpi" "$root\extensions\$testID.xpi"
+    $testID='isolation-test@zct.local'
+    $manifest.applications.zotero.id=$testID
+    $manifest.name='ZCT isolated lifecycle test'
+    $manifest | ConvertTo-Json -Depth 8 | Set-Content "$addon\manifest.json" -Encoding utf8NoBOM
+    Copy-Item lifecycle.js "$addon\bootstrap.js" -Force
+    Set-Content "$root\zct-test-only" $testID
+} else {
+    Get-Content smoke.js -Raw | Add-Content "$addon\bootstrap.js" -Encoding utf8NoBOM
+}
+tar -acf "$root\extensions\$testID.zip" -C $addon manifest.json bootstrap.js _locales
+Rename-Item "$root\extensions\$testID.zip" "$testID.xpi"
 @"
 user_pref("intl.locale.requested", "$Locale");
 user_pref("extensions.zoteroOpenOfficeIntegration.skipInstallation", true);
@@ -42,4 +55,9 @@ $result
 if (!$result -or !$result.StartsWith('{')) { throw 'No test results' }
 $r=$result | ConvertFrom-Json
 if ($r.locale -ne $Locale) { throw 'Unexpected UI language' }
+if ($Lifecycle) {
+    if (!$r.disabled -or !$r.uninstalled -or !$r.preserved) {throw 'Isolation failure'}
+    return
+}
+if (!$r.emptyIsolation -or !$r.existingIsolation -or !$r.keyToggle) {throw 'Failed data separation'}
 if ($r.rules -ne 12 -or !$r.rgb -or $r.groups -ne 2 -or $r.keys -ne 9 -or $r.key9 -ne 'Tag6' -or $r.dots -ne 12 -or !$r.unchanged -or !$r.cleaned -or !$r.nativeCircles -or !$r.migration -or $r.labels -ne 12) { throw 'Test failed' }
